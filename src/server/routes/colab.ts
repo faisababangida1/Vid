@@ -20,7 +20,7 @@ import {
   startColabRenderJob,
   type ColabRenderJobEvent,
 } from '../adapters/colabMcpAdapter';
-import { readVaultHierarchy, vaultSelectionToCompanyWorkspace } from '../adapters/mongoVaultAdapter';
+import { readVaultHierarchy, vaultSelectionToCompanyWorkspace } from '../adapters/vaultStoreAdapter';
 import { createIpRateLimiter } from '../security';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +60,7 @@ export function createColabRouter(): Router {
     res.json({
       ok: true,
       configured: cfg.configured,
+      dormant: cfg.dormant,
       connected: hasToken,
       hasQuotaProject: Boolean(cfg.quotaProject),
       callbackPath: COLAB_OAUTH_CALLBACK_PATH,
@@ -76,9 +77,11 @@ export function createColabRouter(): Router {
       res.status(400).json({
         ok: false,
         configured: false,
+        dormant: cfg.dormant,
         callbackUrl: cfg.redirectUri,
-        error:
-          'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set yet. Copy the callback URL from Settings and configure Google Cloud OAuth credentials.',
+        error: cfg.dormant
+          ? 'Google Colab MCP is dormant until launch. Set OAUTH_REDIRECT_URI (and Google OAuth client credentials) post-publish to connect a GPU.'
+          : 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set yet. Copy the callback URL from Settings and configure Google Cloud OAuth credentials.',
       });
       return;
     }

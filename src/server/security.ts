@@ -118,8 +118,6 @@ export async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
 export function isAllowedStockVideoHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   return (
-    h === 'pexels.com' ||
-    h.endsWith('.pexels.com') ||
     h === 'vimeo.com' ||
     h.endsWith('.vimeo.com') ||
     h.endsWith('.vimeocdn.com') ||
@@ -261,15 +259,25 @@ export function createCorsMiddleware() {
     }
 
     const hostHeader = req.headers.host || '';
-    const sameHostHttp = hostHeader ? `http://${hostHeader}` : '';
-    const sameHostHttps = hostHeader ? `https://${hostHeader}` : '';
-    const isSameHost = origin === sameHostHttp || origin === sameHostHttps;
+    const forwardedHostRaw = req.headers['x-forwarded-host'];
+    const forwardedHost = Array.isArray(forwardedHostRaw)
+      ? forwardedHostRaw[0]
+      : (forwardedHostRaw || '').split(',')[0].trim();
+
+    const isSameHost =
+      (Boolean(hostHeader) && (origin === `http://${hostHeader}` || origin === `https://${hostHeader}`)) ||
+      (Boolean(forwardedHost) &&
+        (origin === `http://${forwardedHost}` || origin === `https://${forwardedHost}`));
     const isLocalDevOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    const isCloudPreviewOrigin = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin);
 
     const isAllowed =
       configuredAllowlist.size > 0
         ? configuredAllowlist.has(origin) || isSameHost
-        : isSameHost || isLocalDevOrigin || (Boolean(appUrlOrigin) && origin === appUrlOrigin);
+        : isSameHost ||
+          isLocalDevOrigin ||
+          isCloudPreviewOrigin ||
+          (Boolean(appUrlOrigin) && origin === appUrlOrigin);
 
     if (!isAllowed) {
       if (req.path.startsWith('/api/')) {
@@ -281,6 +289,7 @@ export function createCorsMiddleware() {
     }
 
     res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');

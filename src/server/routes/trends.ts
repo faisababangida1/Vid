@@ -12,9 +12,10 @@ import {
   embedTasteText,
   readVaultHierarchy,
   sanitizeEntityId,
+  syncVaultToYandexPostgres,
   vaultSelectionToCompanyWorkspace,
   writeVaultHierarchy,
-} from '../adapters/mongoVaultAdapter';
+} from '../adapters/vaultStoreAdapter';
 import { discoverNicheTrendsWithNimble } from '../adapters/nimbleAdapter';
 import { generateStructuredFlashLite } from '../clients';
 import { createIpRateLimiter } from '../security';
@@ -196,6 +197,7 @@ export function createTrendsRouter(): Router {
           ),
           tasteMemory: [...newMemories, ...vault.tasteMemory].slice(0, 200),
         });
+        void syncVaultToYandexPostgres(updatedVault);
       }
 
       res.json({

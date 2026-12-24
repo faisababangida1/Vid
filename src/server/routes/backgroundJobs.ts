@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { Router, type Request, type Response } from 'express';
 import { inferDirectorIntent } from '../../engine/intentRouter';
 import type { AspectRatioPreset, ContentMode, TargetDurationSec, VisualDirectionMode } from '../../types/trailer';
-import { readVaultHierarchy, vaultSelectionToCompanyWorkspace } from '../adapters/mongoVaultAdapter';
+import { readVaultHierarchy, vaultSelectionToCompanyWorkspace } from '../adapters/vaultStoreAdapter';
 import { createIpRateLimiter } from '../security';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -129,7 +129,7 @@ export function createBackgroundJobsRouter(): Router {
     const modeLabelMap: Record<StudioWorkspaceMode, string> = {
       auto: `Auto Director (${inferred.dominantRenderMode.replace('_', ' ')})`,
       motion_lab: 'Motion Lab (3D UI, shaders & kinetic type)',
-      cinema_ai: 'Cinema AI (Runware / Gemini Omni footage)',
+      cinema_ai: 'Cinema AI (Gemini Omni 1.2 Flash footage)',
       hybrid_mix: 'Hybrid Mix (layered plate + 3D UI + word-locked captions)',
       studio_3d: `3D Studio (${body.gpuRuntime || 'L4'} GPU Blender Cycles)`,
     };

@@ -72,7 +72,7 @@ interface OmniBrollJobResult {
   ok: boolean;
   videoUrl?: string;
   mimeType?: string;
-  source?: 'omni' | 'veo' | 'pexels';
+  source?: 'omni' | 'veo';
   modelUsed?: string;
   durationSec?: number;
   error?: string;
@@ -97,7 +97,7 @@ async function pollOmniBrollJob(
       progressText?: string;
       videoUrl?: string;
       mimeType?: string;
-      source?: 'omni' | 'veo' | 'pexels';
+      source?: 'omni' | 'veo';
       modelUsed?: string;
       durationSec?: number;
       error?: string;
@@ -388,10 +388,8 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
   const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(true);
   const [isProInspectorOpen, setIsProInspectorOpen] = useState<boolean>(false);
 
-  // Server capabilities (Pexels, ElevenLabs, Server FFmpeg) — keys stay strictly server-side
+  // Server capabilities (Server FFmpeg) — keys stay strictly server-side
   const [capabilities, setCapabilities] = useState<ServerCapabilities>({
-    hasPexelsKey: false,
-    hasElevenLabsKey: false,
     hasFfmpeg: false,
   });
   const isMobileDevice = useMemo(() => isMobileOrLowMemoryDevice(), []);
@@ -457,8 +455,6 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
 
       if (capsRes.ok && capsRes.data) {
         const parsedCaps: ServerCapabilities = {
-          hasPexelsKey: Boolean(capsRes.data.hasPexelsKey),
-          hasElevenLabsKey: Boolean(capsRes.data.hasElevenLabsKey),
           hasFfmpeg: Boolean(capsRes.data.hasFfmpeg),
         };
         setCapabilities(parsedCaps);
@@ -1513,7 +1509,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
    * 5-Stage Autonomous Hybrid Cinema Pipeline:
    * 1. 4-Beat Emotional Story & Visual World Compiler (`/api/direct-video` with optional Creative Lab blueprint)
    * 2. Unified Voiceover & Inverted Word Timing (`/api/voice-sync` returning lightweight `/api/media/:id`)
-   * 3. Parallel Studio Media Synthesis: Lyria 3 Score, Nano Banana White Props, & Bespoke Veo / Pexels B-Roll via `/api/media/:id`
+   * 3. Parallel Studio Media Synthesis: Lyria 3 Score, Nano Banana 3 Stills, & Gemini Omni B-Roll via `/api/media/:id`
    * 4. Deterministic $0 Geometry, Safe-Zone, WCAG Contrast & Temporal Causality Gate
    * 5. 4x4 Contact-Sheet VLM Self-Critique (`/api/vlm-critique`)
    */
@@ -1841,7 +1837,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
                 videoUrl?: string;
                 videoBase64?: string;
                 mimeType?: string;
-                source?: 'omni' | 'veo' | 'pexels';
+                source?: 'omni' | 'veo';
                 modelUsed?: string;
                 durationSec?: number;
                 error?: string;
@@ -1876,7 +1872,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
                 if (polled.ok && polled.videoUrl) {
                   nextBroll[assetId] = {
                     id: assetId,
-                    source: polled.source === 'pexels' ? 'pexels' : 'omni',
+                    source: 'omni',
                     modelUsed: polled.modelUsed || 'gemini-omni-1.2-flash',
                     url: polled.videoUrl,
                     mimeType: polled.mimeType || 'video/mp4',
@@ -1902,7 +1898,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
               if (resolvedUrl) {
                 nextBroll[assetId] = {
                   id: assetId,
-                  source: d.source === 'pexels' ? 'pexels' : 'omni',
+                  source: 'omni',
                   modelUsed: d.modelUsed || 'gemini-omni-1.2-flash',
                   url: resolvedUrl,
                   mimeType: d.mimeType || 'video/mp4',
@@ -2123,7 +2119,6 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     [
       project,
       activeWorkspace,
-      capabilities.hasPexelsKey,
       audioController,
       purgeMediaAndRenderCaches,
       synthesizeVoiceoverForProject,
@@ -2154,7 +2149,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
             videoUrl?: string;
             videoBase64?: string;
             mimeType?: string;
-            source?: 'omni' | 'veo' | 'pexels';
+            source?: 'omni' | 'veo';
             modelUsed?: string;
             durationSec?: number;
             error?: string;
@@ -2176,8 +2171,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
             (d?.videoBase64
               ? base64ToBlobUrl(d.videoBase64, d.mimeType || 'video/mp4')
               : '');
-          let resolvedSource: 'omni' | 'veo' | 'pexels' =
-            d?.source === 'pexels' ? 'pexels' : 'omni';
+          let resolvedSource: 'omni' | 'veo' = 'omni';
           let resolvedModel = d?.modelUsed || 'gemini-omni-1.2-flash';
           let resolvedDuration = d?.durationSec || 10;
           let resolvedMime = d?.mimeType || 'video/mp4';
@@ -2189,7 +2183,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
             );
             if (polled.ok && polled.videoUrl) {
               resolvedUrl = polled.videoUrl;
-              resolvedSource = polled.source === 'pexels' ? 'pexels' : 'omni';
+              resolvedSource = 'omni';
               resolvedModel = polled.modelUsed || 'gemini-omni-1.2-flash';
               resolvedDuration = polled.durationSec || 10;
               resolvedMime = polled.mimeType || 'video/mp4';

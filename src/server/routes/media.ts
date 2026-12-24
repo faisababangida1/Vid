@@ -2,13 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
-import type { AspectRatioPreset, VisualDirectionMode } from '../../types/trailer';
-import {
-  generateRunware4kImage,
-  generateRunwareVideoClip,
-  RUNWARE_MODEL_AIR_CATALOG,
-  type RunwareVideoModelId,
-} from '../adapters/runwareAdapter';
+import type { VisualDirectionMode } from '../../types/trailer';
 import {
   createV1BetaInteraction,
   downloadGoogleMediaUri,
@@ -30,12 +24,7 @@ import {
   runFfmpegEncode,
   saveMediaAsset,
 } from '../mediaStore';
-import {
-  assertPublicHttpUrl,
-  createIpRateLimiter,
-  fetchSafeBytesWithRedirects,
-  isAllowedStockVideoHost,
-} from '../security';
+import { createIpRateLimiter } from '../security';
 
 interface AsyncOmniJobState {
   jobId: string;
@@ -63,89 +52,6 @@ function pruneExpiredOmniJobs(): void {
       omniMediaJobs.delete(id);
     }
   }
-}
-
-async function fetchPexelsStockBrollMp4(
-  query: string,
-  aspectRatio: string,
-  apiKey: string
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  const orientation =
-    aspectRatio === '9:16' ? 'portrait' : aspectRatio === '1:1' ? 'square' : 'landscape';
-  const searchUrl = new URL('https://api.pexels.com/videos/search');
-  searchUrl.searchParams.set('query', query.slice(0, 80) || 'modern office workspace');
-  searchUrl.searchParams.set('orientation', orientation);
-  searchUrl.searchParams.set('per_page', '5');
-  searchUrl.searchParams.set('size', 'medium');
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  let searchData: {
-    videos?: Array<{
-      duration?: number;
-      video_files?: Array<{
-        link?: string;
-        file_type?: string;
-        width?: number;
-        height?: number;
-      }>;
-    }>;
-  };
-  try {
-    const res = await fetch(searchUrl.toString(), {
-      headers: { Authorization: apiKey },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Pexels API returned HTTP ${res.status}`);
-    }
-    searchData = (await res.json()) as typeof searchData;
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const videos = searchData.videos || [];
-  let chosenLink = '';
-  for (const vid of videos) {
-    const files = (vid.video_files || []).filter(
-      (f) =>
-        f.link &&
-        (f.file_type === 'video/mp4' || !f.file_type) &&
-        (f.width ?? 720) <= 1920 &&
-        (f.height ?? 720) <= 1920
-    );
-    files.sort(
-      (a, b) =>
-        Math.abs(Math.min(a.width || 720, a.height || 720) - 720) -
-        Math.abs(Math.min(b.width || 720, b.height || 720) - 720)
-    );
-    if (files[0]?.link) {
-      chosenLink = files[0].link;
-      break;
-    }
-  }
-
-  if (!chosenLink) {
-    throw new Error('No matching stock B-roll video found for query.');
-  }
-
-  const safeMediaUrl = await assertPublicHttpUrl(chosenLink);
-  if (!isAllowedStockVideoHost(safeMediaUrl.hostname)) {
-    throw new Error('Stock video CDN hostname failed allowlist verification.');
-  }
-
-  const { buffer } = await fetchSafeBytesWithRedirects(safeMediaUrl, {
-    timeoutMs: 18000,
-    maxBytes: 14 * 1024 * 1024,
-    accept: 'video/mp4,video/*;q=0.9,*/*;q=0.1',
-    hostValidator: isAllowedStockVideoHost,
-  });
-
-  if (buffer.byteLength < 8000) {
-    throw new Error('Downloaded B-roll video stream was unexpectedly empty.');
-  }
-
-  return { buffer, mimeType: 'video/mp4' };
 }
 
 async function runOmniBrollJobWorker(params: {
@@ -300,8 +206,6 @@ export function createMediaRouter(): Router {
 
   router.get('/api/capabilities', (_req: Request, res: Response) => {
     res.json({
-      hasPexelsKey: false,
-      hasElevenLabsKey: false,
       hasFfmpeg: getFfmpegState().available,
     });
   });
@@ -658,7 +562,6 @@ export function createMediaRouter(): Router {
   router.post('/api/generate-broll', mediaGenRateLimit, async (req: Request, res: Response) => {
     try {
       pruneExpiredOmniJobs();
-      const preferredSource = req.body?.source === 'pexels' ? 'pexels' : 'omni';
       const aspectRatio = String(req.body?.aspectRatio || '9:16');
       const allowedDurs = ['4s', '5s', '6s', '8s', '10s', '12s'] as const;
       const durationChoice: '4s' | '5s' | '6s' | '8s' | '10s' | '12s' = allowedDurs.includes(
@@ -1008,46 +911,6 @@ export function createMediaRouter(): Router {
       cleanupRenderSession(sessionId);
     }
     res.json({ ok: true });
-  });
-
-  const runwareLimiter = createIpRateLimiter({
-    maxRequests: 25,
-    windowMs: 60_000,
-    label: 'runware',
-  });
-  router.post('/api/runware/generate', runwareLimiter, async (req: Request, res: Response) => {
-    try {
-      const { kind, prompt, aspectRatio, durationSec, model } = (req.body || {}) as {
-        kind?: 'video' | 'image';
-        prompt?: string;
-        aspectRatio?: AspectRatioPreset;
-        durationSec?: number;
-        model?: RunwareVideoModelId;
-      };
-      const cleanPrompt = String(prompt || '').trim();
-      if (!cleanPrompt) {
-        res.status(400).json({ error: 'Prompt is required.' });
-        return;
-      }
-      const ratio: AspectRatioPreset =
-        aspectRatio === '16:9' || aspectRatio === '1:1' ? aspectRatio : '9:16';
-      const result =
-        kind === 'image'
-          ? await generateRunware4kImage({ prompt: cleanPrompt, aspectRatio: ratio })
-          : await generateRunwareVideoClip({
-              prompt: cleanPrompt,
-              aspectRatio: ratio,
-              durationSec: Number(durationSec) || 5,
-              model: model && model in RUNWARE_MODEL_AIR_CATALOG ? model : 'ltx-2.5',
-            });
-      res.json(result);
-    } catch (err) {
-      res.status(500).json({
-        ok: false,
-        provider: 'fallback_needed',
-        error: err instanceof Error ? err.message : 'Runware generation failed.',
-      });
-    }
   });
 
   return router;

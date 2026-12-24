@@ -175,7 +175,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
               Multi-Brand Vault
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Strict Company → Sub-Brand → Product isolation · {storageInfo.dbProvider === 'mongodb_atlas' ? 'MongoDB Atlas' : 'Local Vault'} · {storageInfo.objectStorage === 's3_yandex' ? 'S3 Storage' : 'Local Assets'}
+              Strict Company → Sub-Brand → Product isolation · {storageInfo.dbProvider === 'yandex_postgres' ? 'Yandex PostgreSQL' : 'Local Vault'} · {storageInfo.objectStorage === 's3_yandex' ? 'Yandex S3' : 'Local Assets'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

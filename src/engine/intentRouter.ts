@@ -22,7 +22,7 @@ export interface InferredDirectorPlan {
 /**
  * Classifies an individual beat into the optimal render pipeline:
  * - `code_motion`: pure 3D UI cards, kinetic typography, counters, flowcharts
- * - `generative_footage`: real people, classrooms, offices, physical environments (Runware / Omni)
+ * - `generative_footage`: real people, classrooms, offices, physical environments (Gemini Omni)
  * - `hybrid_layered`: live video/image plate behind 3D UI cards & word-locked kinetic captions
  */
 export function inferBeatRenderMode(

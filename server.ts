@@ -16,12 +16,17 @@ import {
 } from './src/server/mediaStore';
 import { getAuth0OrgConfig } from './src/server/adapters/auth0OrgAdapter';
 import { getColabOAuthConfig } from './src/server/adapters/colabMcpAdapter';
+import { runActiveConnectionTests } from './src/server/adapters/connectionTester';
 import { isE2bConfigured } from './src/server/adapters/e2bAdapter';
-import { isMongoConfigured, isVoyageConfigured, readVaultHierarchy } from './src/server/adapters/mongoVaultAdapter';
 import { isNimbleConfigured } from './src/server/adapters/nimbleAdapter';
-import { isRunwareConfigured } from './src/server/adapters/runwareAdapter';
 import { getS3StorageConfig } from './src/server/adapters/storageAdapter';
 import { isTelnyxConfigured } from './src/server/adapters/telnyxVoiceAdapter';
+import {
+  hydrateVaultFromYandexPostgres,
+  isVoyageConfigured,
+  isYandexPostgresConfigured,
+  readVaultHierarchy,
+} from './src/server/adapters/vaultStoreAdapter';
 import { createBackgroundJobsRouter } from './src/server/routes/backgroundJobs';
 import { createBrandRouter } from './src/server/routes/brand';
 import { createColabRouter } from './src/server/routes/colab';
@@ -33,7 +38,7 @@ import { createTtsRouter } from './src/server/routes/tts';
 import { createVaultRouter } from './src/server/routes/vault';
 import { createVoiceRouter } from './src/server/routes/voice';
 import { createWorkspaceRouter } from './src/server/routes/workspace';
-import { createCorsMiddleware, parseAllowedOrigins } from './src/server/security';
+import { createCorsMiddleware, createIpRateLimiter } from './src/server/security';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,12 +61,14 @@ async function startServer() {
   bootstrapLocalDataFromExamples();
   readPersistedBrandKit();
   readVaultHierarchy();
+  // Best-effort non-blocking hydration from Yandex PostgreSQL when YANDEX_DATABASE_URL is configured
+  void hydrateVaultFromYandexPostgres();
 
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Strict CORS allowlist & cookie parsing for HttpOnly SameSite=None Colab OAuth sessions
+  // Dev-friendly CORS (or explicit ALLOWED_ORIGINS in prod) & HttpOnly SameSite=None cookies
   app.use(createCorsMiddleware());
   app.use(cookieParser());
 
@@ -87,20 +94,34 @@ async function startServer() {
       ok: true,
       configured: {
         gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-        runware: isRunwareConfigured(),
-        s3Storage: getS3StorageConfig().configured,
-        mongodb: isMongoConfigured(),
-        voyage: isVoyageConfigured(),
-        nimble: isNimbleConfigured(),
         e2b: isE2bConfigured(),
+        nimble: isNimbleConfigured(),
         telnyx: isTelnyxConfigured(),
-        auth0: getAuth0OrgConfig().configured,
-        colabMcp: colabCfg.configured,
-        colabQuotaProject: Boolean(colabCfg.quotaProject),
+        voyage: isVoyageConfigured(),
+        yandexS3: getS3StorageConfig().configured,
+        yandexPostgres: isYandexPostgresConfigured(),
         ffmpeg: getFfmpegState().available,
-        corsRestricted: parseAllowedOrigins(process.env.ALLOWED_ORIGINS).size > 0,
+        colabMcp: colabCfg.configured,
+        colabDormant: colabCfg.dormant,
+        colabQuotaProject: Boolean(colabCfg.quotaProject),
+        auth0: getAuth0OrgConfig().configured,
       },
     });
+  });
+
+  // Rate-limited live provider connection test endpoint for Settings drawer
+  const connTestLimiter = createIpRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 15,
+    label: 'connection test',
+  });
+  app.post('/api/connections/test', connTestLimiter, async (_req: Request, res: Response) => {
+    try {
+      const report = await runActiveConnectionTests();
+      res.json({ ok: true, ...report });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Connection test could not complete.' });
+    }
   });
 
   // Mount modular API routers
@@ -116,7 +137,7 @@ async function startServer() {
   app.use(createTtsRouter());
   app.use(createMediaRouter());
 
-  // Serve Vite dev middleware or production static build
+  // Serve Vite dev middleware (explicit hmr: false prevents broken port-24678 WebSocket console errors in Cloud Run iframe)
   const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production';
 
@@ -125,6 +146,8 @@ async function startServer() {
       server: {
         middlewareMode: true,
         allowedHosts: true,
+        hmr: false,
+        watch: null,
       },
       appType: 'spa',
     });

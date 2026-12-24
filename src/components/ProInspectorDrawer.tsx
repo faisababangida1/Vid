@@ -8,7 +8,6 @@ import type {
   TrailerProject,
   TransitionType,
   UiSimulationType,
-  VoiceEngineType,
 } from '../types/trailer';
 import { sanitizeKineticCopy, validateAndApplyScenesJson } from '../engine/timeline';
 
@@ -36,7 +35,7 @@ export const ProInspectorDrawer: React.FC<ProInspectorDrawerProps> = ({
   project,
   scene,
   sceneIndex,
-  capabilities,
+  capabilities: _capabilities,
   isGeneratingMusic,
   onGenerateStudioMusic,
   onUpdateScene,
@@ -522,37 +521,6 @@ export const ProInspectorDrawer: React.FC<ProInspectorDrawerProps> = ({
                   : 'Generate Lyria 3 Score'}
               </button>
             </div>
-
-            {capabilities.hasElevenLabsKey && (
-              <div className="p-3 rounded-lg bg-[#090C12] border border-[#1E2636] space-y-1.5">
-                <span className="block text-[11px] font-medium text-slate-200">
-                  Narrator Synthesis Engine
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { id: 'gemini_tts', label: 'Gemini 3.8 TTS' },
-                      { id: 'elevenlabs', label: 'ElevenLabs Turbo' },
-                    ] as Array<{ id: VoiceEngineType; label: string }>
-                  ).map((eng) => (
-                    <button
-                      key={eng.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateProject((p) => ({ ...p, voiceEngine: eng.id }))
-                      }
-                      className={`py-1.5 rounded text-[11px] font-medium border cursor-pointer ${
-                        project.voiceEngine === eng.id
-                          ? 'bg-blue-600/20 border-blue-500 text-white'
-                          : 'bg-[#0F131B] border-[#232C3D] text-slate-400'
-                      }`}
-                    >
-                      {eng.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             <div className="p-3 rounded-lg bg-[#090C12] border border-[#1E2636] space-y-3">
               <div className="font-medium text-slate-200 text-[11px]">

@@ -5,15 +5,16 @@ import type { TasteMemoryItem, VaultHierarchy } from '../../types/trailer';
 import { createOptionalAuth0OrgMiddleware } from '../adapters/auth0OrgAdapter';
 import {
   embedTasteText,
-  isMongoConfigured,
   isVoyageConfigured,
+  isYandexPostgresConfigured,
   normalizeVaultHierarchy,
   queryIsolatedTasteMemory,
   readVaultHierarchy,
   sanitizeEntityId,
+  syncVaultToYandexPostgres,
   vaultSelectionToCompanyWorkspace,
   writeVaultHierarchy,
-} from '../adapters/mongoVaultAdapter';
+} from '../adapters/vaultStoreAdapter';
 import { getS3StorageConfig, storeVaultAssetObject } from '../adapters/storageAdapter';
 import { createIpRateLimiter } from '../security';
 
@@ -34,7 +35,7 @@ export function createVaultRouter(): Router {
       vault,
       active,
       storage: {
-        dbProvider: isMongoConfigured() ? 'mongodb_atlas' : 'local_json',
+        dbProvider: isYandexPostgresConfigured() ? 'yandex_postgres' : 'local_json',
         vectorProvider: isVoyageConfigured() ? 'voyage_ai' : 'local_cosine',
         objectStorage: getS3StorageConfig().configured ? 's3_yandex' : 'local_disk',
       },
@@ -49,6 +50,7 @@ export function createVaultRouter(): Router {
         return;
       }
       const saved = writeVaultHierarchy(normalizeVaultHierarchy(body));
+      void syncVaultToYandexPostgres(saved);
       const active = vaultSelectionToCompanyWorkspace(saved);
       res.json({ ok: true, vault: saved, active });
     } catch (err) {
@@ -120,6 +122,7 @@ export function createVaultRouter(): Router {
       };
 
       const saved = writeVaultHierarchy(nextVault);
+      void syncVaultToYandexPostgres(saved);
       const active = vaultSelectionToCompanyWorkspace(saved, targetProduct.id);
       res.json({
         ok: true,

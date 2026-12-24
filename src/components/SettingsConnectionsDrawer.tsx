@@ -1,36 +1,54 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Cpu, ExternalLink, Link2, Unlink, X } from 'lucide-react';
+import {
+  Activity,
+  Check,
+  Copy,
+  Cpu,
+  ExternalLink,
+  Link2,
+  Loader2,
+  Unlink,
+  X,
+} from 'lucide-react';
 import type { ColabGpuRuntime } from '../server/adapters/colabMcpAdapter';
+import type { ConnectionProbeResult } from '../server/adapters/connectionTester';
 import { safeFetchJson } from '../utils/safeFetchJson';
 
 interface HealthStatusPayload {
   ok?: boolean;
   configured?: {
     gemini?: boolean;
-    runware?: boolean;
-    s3Storage?: boolean;
-    mongodb?: boolean;
-    voyage?: boolean;
-    nimble?: boolean;
     e2b?: boolean;
+    nimble?: boolean;
     telnyx?: boolean;
-    auth0?: boolean;
-    colabMcp?: boolean;
-    colabQuotaProject?: boolean;
+    voyage?: boolean;
+    yandexS3?: boolean;
+    yandexPostgres?: boolean;
     ffmpeg?: boolean;
-    corsRestricted?: boolean;
+    colabMcp?: boolean;
+    colabDormant?: boolean;
+    colabQuotaProject?: boolean;
+    auth0?: boolean;
   };
 }
 
 interface ColabStatusPayload {
   ok?: boolean;
   configured?: boolean;
+  dormant?: boolean;
   connected?: boolean;
   hasQuotaProject?: boolean;
   callbackPath?: string;
   callbackUrl?: string;
   endpoint?: string;
   supportedGpus?: ColabGpuRuntime[];
+}
+
+interface ConnectionTestResponse {
+  ok?: boolean;
+  checkedAt?: string;
+  results?: ConnectionProbeResult[];
+  error?: string;
 }
 
 interface SettingsConnectionsDrawerProps {
@@ -53,6 +71,10 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
   const [connecting, setConnecting] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [copiedCallback, setCopiedCallback] = useState(false);
+  const [testingConnections, setTestingConnections] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, ConnectionProbeResult>>({});
+  const [lastTestedAt, setLastTestedAt] = useState<string | null>(null);
   const popupRef = useRef<Window | null>(null);
 
   const exactCallbackUrl =
@@ -102,6 +124,27 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
     return () => window.removeEventListener('message', handleMessage);
   }, [refreshStatuses]);
 
+  const handleTestConnections = async () => {
+    setTestingConnections(true);
+    setTestError(null);
+    const res = await safeFetchJson<ConnectionTestResponse>('/api/connections/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    setTestingConnections(false);
+    if (!res.ok || !Array.isArray(res.data?.results)) {
+      setTestError(res.data?.error || res.error || 'Connection test request failed.');
+      return;
+    }
+    const map: Record<string, ConnectionProbeResult> = {};
+    for (const item of res.data.results) {
+      map[item.id] = item;
+    }
+    setProbeResults(map);
+    setLastTestedAt(res.data.checkedAt || new Date().toISOString());
+    void refreshStatuses();
+  };
+
   const handleCopyCallbackUrl = async () => {
     let ok = false;
     if (navigator.clipboard?.writeText) {
@@ -146,7 +189,7 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
       setAuthNotice(
         res.data?.error ||
           res.error ||
-          'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Settings > Secrets first.'
+          'Google Colab MCP stays dormant until OAUTH_REDIRECT_URI is configured at launch.'
       );
       return;
     }
@@ -183,17 +226,57 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
 
   if (!open) return null;
 
-  const providerRows: Array<{ label: string; role: string; active: boolean }> = [
-    { label: 'Gemini API', role: 'Directing, TTS & Transcribe', active: Boolean(health?.gemini) },
-    { label: 'Google Colab MCP', role: '3D Studio GPU / Blender Cycles', active: Boolean(colabStatus?.connected || health?.colabMcp) },
-    { label: 'Runware', role: 'Cinema AI (Wan 3.0, LTX-2.5, Kling 4.0)', active: Boolean(health?.runware) },
-    { label: 'E2B Sandboxes', role: 'Fast CPU (yt-dlp / FFmpeg)', active: Boolean(health?.e2b) },
-    { label: 'Nimble', role: 'Live Trend Radar', active: Boolean(health?.nimble) },
-    { label: 'MongoDB Atlas + Voyage', role: 'Vault DB & Vector Taste Memory', active: Boolean(health?.mongodb && health?.voyage) },
-    { label: 'S3 Object Storage', role: 'Brand Asset Hosting', active: Boolean(health?.s3Storage) },
-    { label: 'Telnyx Voice AI', role: 'Mic STT & Director Speech', active: Boolean(health?.telnyx) },
-    { label: 'Auth0 Organizations', role: 'Optional Multi-Tenant Auth', active: Boolean(health?.auth0) },
+  const activeEngineRows: Array<{
+    id: ConnectionProbeResult['id'];
+    label: string;
+    role: string;
+    configured: boolean;
+  }> = [
+    {
+      id: 'gemini',
+      label: 'Gemini API',
+      role: 'Directing, Omni Video, Nano Banana & TTS',
+      configured: Boolean(health?.gemini),
+    },
+    {
+      id: 'yandex_postgres',
+      label: 'Yandex PostgreSQL',
+      role: 'Multi-Brand Vault & Taste Memory DB',
+      configured: Boolean(health?.yandexPostgres),
+    },
+    {
+      id: 'yandex_s3',
+      label: 'Yandex S3 Storage',
+      role: 'ru-central1 Brand Asset Hosting',
+      configured: Boolean(health?.yandexS3),
+    },
+    {
+      id: 'voyage',
+      label: 'Voyage AI',
+      role: 'voyage-3.5-lite Semantic Taste Vectors',
+      configured: Boolean(health?.voyage),
+    },
+    {
+      id: 'e2b',
+      label: 'E2B Cloud Sandboxes',
+      role: 'CPU Sandbox (yt-dlp, FFmpeg, Assembly)',
+      configured: Boolean(health?.e2b),
+    },
+    {
+      id: 'nimble',
+      label: 'Nimble Trend Radar',
+      role: 'Live Viral Hook Intelligence',
+      configured: Boolean(health?.nimble),
+    },
+    {
+      id: 'telnyx',
+      label: 'Telnyx Voice AI',
+      role: 'Voice Director STT & Speech',
+      configured: Boolean(health?.telnyx),
+    },
   ];
+
+  const colabIsDormant = Boolean(colabStatus?.dormant ?? health?.colabDormant ?? !colabStatus?.configured);
 
   return (
     <div
@@ -211,7 +294,7 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
               Settings &amp; Connections
             </h2>
             <p className="text-xs text-[#6E7E7B] mt-0.5">
-              Boolean readiness only · secrets remain strictly server-side
+              Live status probes only · secrets remain strictly server-side
             </p>
           </div>
           <button
@@ -226,152 +309,272 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Google Colab Remote MCP Section */}
-          <section className="space-y-3.5">
-            <div className="flex items-center justify-between">
+          {/* GROUP 1: Active Studio Engine */}
+          <section data-testid="active-studio-engine-section" className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-[#E6EDE8]">
-                  Google Colab Remote MCP
-                </h3>
+                <h3 className="text-sm font-semibold text-[#E6EDE8]">Active Studio Engine</h3>
                 <p className="text-xs text-[#6E7E7B]">
-                  Headless Blender Cycles &amp; heavy GPU render offload
+                  Core cloud providers with automatic local fallbacks
                 </p>
               </div>
-              <span
-                data-testid="colab-connection-state"
-                className={`text-xs font-medium ${
-                  colabStatus?.connected ? 'text-[#FF9E6D]' : 'text-[#6E7E7B]'
-                }`}
+              <button
+                type="button"
+                data-testid="test-connections-btn"
+                disabled={testingConnections}
+                onClick={() => void handleTestConnections()}
+                className="h-8 px-3 rounded-lg btn-ember text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
               >
-                {colabStatus?.connected ? 'Connected' : 'Local Fallback'}
-              </span>
+                {testingConnections ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Testing…</span>
+                  </>
+                ) : (
+                  <>
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>Test Connections</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            {/* Exact OAuth Callback URL with One-Tap Copy */}
-            <div className="p-3.5 rounded-xl bg-[#111618] border border-[#BFC9C1]/10 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[#6E7E7B]">
-                  OAuth Redirect URI (Google Cloud Console)
-                </span>
-                <button
-                  type="button"
-                  data-testid="copy-colab-callback-btn"
-                  onClick={() => void handleCopyCallbackUrl()}
-                  className="h-7 px-2.5 rounded-md bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-[11px] font-medium text-[#E6EDE8] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  {copiedCallback ? (
-                    <>
-                      <Check className="w-3 h-3 text-[#FF9E6D]" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3 text-[#6E7E7B]" />
-                      <span>Copy URL</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <code
-                data-testid="colab-callback-url"
-                className="block text-[11px] font-mono text-[#BFC9C1] break-all select-all"
-              >
-                {exactCallbackUrl}
-              </code>
-              <p className="text-[11px] text-[#6E7E7B]">
-                MCP Endpoint: <span className="font-mono text-[#BFC9C1]/80">https://colaboratory.googleapis.com/mcp</span>
+            {testError && (
+              <p className="text-xs text-[#F87171] bg-[#111618] border border-[#F87171]/30 rounded-lg px-3 py-2">
+                {testError}
               </p>
+            )}
+
+            <div className="divide-y divide-[#BFC9C1]/8 border-y border-[#BFC9C1]/10">
+              {activeEngineRows.map((row) => {
+                const probe = probeResults[row.id];
+                const statusLabel = probe
+                  ? probe.status === 'ok'
+                    ? `Connected · ${probe.latencyMs}ms`
+                    : probe.status === 'error'
+                      ? 'Failed'
+                      : 'Local Fallback'
+                  : row.configured
+                    ? 'Configured'
+                    : 'Local Fallback';
+
+                const statusClass = probe
+                  ? probe.status === 'ok'
+                    ? 'text-[#34D399]'
+                    : probe.status === 'error'
+                      ? 'text-[#F87171]'
+                      : 'text-[#6E7E7B]'
+                  : row.configured
+                    ? 'text-[#FF9E6D]'
+                    : 'text-[#6E7E7B]';
+
+                return (
+                  <div
+                    key={row.id}
+                    data-testid={`connection-row-${row.id}`}
+                    className="py-2.5 space-y-1 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#E6EDE8] truncate">{row.label}</div>
+                        <div className="text-[11px] text-[#6E7E7B] truncate">{row.role}</div>
+                      </div>
+                      <span
+                        data-testid={`connection-status-${row.id}`}
+                        className={`font-mono text-[11px] shrink-0 ${statusClass}`}
+                      >
+                        {statusLabel}
+                      </span>
+                    </div>
+                    {probe && (
+                      <p
+                        className={`text-[11px] leading-snug ${
+                          probe.status === 'error'
+                            ? 'text-[#F87171]/90'
+                            : probe.status === 'ok'
+                              ? 'text-[#34D399]/80'
+                              : 'text-[#6E7E7B]'
+                        }`}
+                      >
+                        {probe.detail}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
-            {/* GPU Runtime Selection (T4 / L4 / A100) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#6E7E7B]">Preferred GPU Runtime</span>
-                <span className="font-mono text-[#BFC9C1]">{selectedGpu}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(['T4', 'L4', 'A100'] as ColabGpuRuntime[]).map((gpu) => {
-                  const active = selectedGpu === gpu;
-                  return (
-                    <button
-                      key={gpu}
-                      type="button"
-                      data-testid={`settings-gpu-${gpu}`}
-                      onClick={() => onSelectGpu(gpu)}
-                      className={`h-9 rounded-lg border text-xs font-mono font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        active
-                          ? 'bg-[#F4835B]/15 border-[#F4835B]/60 text-[#FFF1DC]'
-                          : 'bg-[#111618] border-[#BFC9C1]/10 text-[#6E7E7B] hover:text-[#E6EDE8]'
-                      }`}
-                    >
-                      <Cpu className="w-3.5 h-3.5" />
-                      {gpu}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* OAuth Connect / Disconnect Action */}
-            <div className="flex items-center gap-2">
-              {colabStatus?.connected ? (
-                <button
-                  type="button"
-                  onClick={() => void handleDisconnectColab()}
-                  className="flex-1 h-10 rounded-lg bg-[#111618] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-xs font-semibold text-[#E6EDE8] inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Unlink className="w-3.5 h-3.5 text-[#F4835B]" />
-                  Disconnect Colab MCP
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="connect-colab-btn"
-                  disabled={connecting}
-                  onClick={() => void handleConnectColab()}
-                  className="flex-1 h-10 rounded-lg btn-ember text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>{connecting ? 'Waiting for Google Sign-In...' : 'Connect Google Colab MCP'}</span>
-                  <ExternalLink className="w-3 h-3 opacity-75" />
-                </button>
-              )}
-            </div>
-
-            {authNotice && (
-              <p
-                data-testid="colab-auth-notice"
-                className="text-xs text-[#FF9E6D] bg-[#111618] border border-[#F4835B]/25 rounded-lg px-3 py-2"
-              >
-                {authNotice}
+            {lastTestedAt && (
+              <p className="text-[11px] font-mono text-[#6E7E7B]">
+                Last live check: {new Date(lastTestedAt).toLocaleTimeString()}
               </p>
             )}
           </section>
 
           <hr className="border-[#BFC9C1]/10" />
 
-          {/* Clean Provider Status Table (Boolean Flags Only) */}
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold text-[#E6EDE8]">Provider Readiness</h3>
-            <div className="divide-y divide-[#BFC9C1]/8 border-y border-[#BFC9C1]/10">
-              {providerRows.map((row) => (
-                <div
-                  key={row.label}
-                  className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-[#E6EDE8] truncate">{row.label}</div>
-                    <div className="text-[11px] text-[#6E7E7B] truncate">{row.role}</div>
+          {/* GROUP 2: Ready for Launch (Dormant) */}
+          <section data-testid="dormant-launch-section" className="space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-[#E6EDE8]">Ready for Launch (Dormant)</h3>
+              <p className="text-xs text-[#6E7E7B]">
+                Silent in dev mode · activate automatically once launch env vars are set
+              </p>
+            </div>
+
+            {/* Google Colab Remote MCP */}
+            <div className="p-3.5 rounded-xl bg-[#111618] border border-[#BFC9C1]/10 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#E6EDE8]">
+                    Google Colab Remote MCP
                   </div>
-                  <span
-                    className={`font-mono text-[11px] shrink-0 ${
-                      row.active ? 'text-[#FF9E6D]' : 'text-[#6E7E7B]'
+                  <div className="text-[11px] text-[#6E7E7B]">
+                    3D Studio GPU / Blender Cycles · uses E2B / WebGPU until launch
+                  </div>
+                </div>
+                <span
+                  data-testid="colab-connection-state"
+                  className={`font-mono text-[11px] shrink-0 ${
+                    colabStatus?.connected
+                      ? 'text-[#34D399]'
+                      : colabIsDormant
+                        ? 'text-[#6E7E7B]'
+                        : 'text-[#FF9E6D]'
+                  }`}
+                >
+                  {colabStatus?.connected
+                    ? 'Connected'
+                    : colabIsDormant
+                      ? 'Dormant'
+                      : 'Ready'}
+                </span>
+              </div>
+
+              {/* OAuth Callback URL Copy */}
+              <div className="p-2.5 rounded-lg bg-[#182023] border border-[#BFC9C1]/8 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[#6E7E7B]">
+                    OAuth Redirect URI (Post-Publish)
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="copy-colab-callback-btn"
+                    onClick={() => void handleCopyCallbackUrl()}
+                    className="h-6 px-2 rounded bg-[#111618] hover:bg-[#1E282C] border border-[#BFC9C1]/12 text-[11px] font-medium text-[#E6EDE8] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedCallback ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#FF9E6D]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-[#6E7E7B]" />
+                        <span>Copy URL</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <code
+                  data-testid="colab-callback-url"
+                  className="block text-[11px] font-mono text-[#BFC9C1] break-all select-all"
+                >
+                  {exactCallbackUrl}
+                </code>
+              </div>
+
+              {/* GPU Runtime Selection */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#6E7E7B]">Preferred GPU Runtime</span>
+                  <span className="font-mono text-[#BFC9C1]">{selectedGpu}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['T4', 'L4', 'A100'] as ColabGpuRuntime[]).map((gpu) => {
+                    const active = selectedGpu === gpu;
+                    return (
+                      <button
+                        key={gpu}
+                        type="button"
+                        data-testid={`settings-gpu-${gpu}`}
+                        onClick={() => onSelectGpu(gpu)}
+                        className={`h-8 rounded-lg border text-xs font-mono font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#F4835B]/15 border-[#F4835B]/60 text-[#FFF1DC]'
+                            : 'bg-[#182023] border-[#BFC9C1]/10 text-[#6E7E7B] hover:text-[#E6EDE8]'
+                        }`}
+                      >
+                        <Cpu className="w-3 h-3" />
+                        {gpu}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* OAuth Connect / Disconnect */}
+              <div className="flex items-center gap-2">
+                {colabStatus?.connected ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectColab()}
+                    className="flex-1 h-9 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-xs font-semibold text-[#E6EDE8] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Unlink className="w-3.5 h-3.5 text-[#F4835B]" />
+                    Disconnect Colab MCP
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="connect-colab-btn"
+                    disabled={connecting}
+                    onClick={() => void handleConnectColab()}
+                    className={`flex-1 h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+                      colabIsDormant
+                        ? 'bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-[#BFC9C1]'
+                        : 'btn-ember'
                     }`}
                   >
-                    {row.active ? 'Configured' : 'Local Fallback'}
-                  </span>
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>
+                      {connecting
+                        ? 'Waiting for Google Sign-In…'
+                        : colabIsDormant
+                          ? 'Dormant (Set OAUTH_REDIRECT_URI at Launch)'
+                          : 'Connect Google Colab MCP'}
+                    </span>
+                    {!colabIsDormant && <ExternalLink className="w-3 h-3 opacity-75" />}
+                  </button>
+                )}
+              </div>
+
+              {authNotice && (
+                <p
+                  data-testid="colab-auth-notice"
+                  className="text-xs text-[#FF9E6D] bg-[#182023] border border-[#F4835B]/25 rounded-lg px-3 py-2"
+                >
+                  {authNotice}
+                </p>
+              )}
+            </div>
+
+            {/* Auth0 Multi-Tenant Organizations */}
+            <div className="p-3.5 rounded-xl bg-[#111618] border border-[#BFC9C1]/10 flex items-center justify-between gap-3 text-xs">
+              <div className="min-w-0">
+                <div className="font-semibold text-[#E6EDE8]">Auth0 Organizations</div>
+                <div className="text-[11px] text-[#6E7E7B]">
+                  Multi-tenant production sign-in · bypassed in dev until AUTH0_DOMAIN &amp; AUTH0_AUDIENCE are set
                 </div>
-              ))}
+              </div>
+              <span
+                data-testid="auth0-connection-state"
+                className={`font-mono text-[11px] shrink-0 ${
+                  health?.auth0 ? 'text-[#34D399]' : 'text-[#6E7E7B]'
+                }`}
+              >
+                {health?.auth0 ? 'Active' : 'Dormant'}
+              </span>
             </div>
           </section>
         </div>

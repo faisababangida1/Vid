@@ -36,7 +36,7 @@ export type EditorialVectorIconType =
   | 'spark'
   | 'none';
 
-export type VoiceEngineType = 'gemini_tts' | 'elevenlabs';
+export type VoiceEngineType = 'gemini_tts';
 
 export type VoiceVibePreset =
   | 'confident_founder'
@@ -614,7 +614,7 @@ export interface DistilledTrendStyle {
 export interface DirectorScene {
   id: string;
   sceneType: SceneType;
-  /** Per-beat intelligent routing mode: 3D code motion, Runware/Omni generative footage, or layered hybrid */
+  /** Per-beat intelligent routing mode: 3D code motion, Gemini Omni generative footage, or layered hybrid */
   renderMode?: SceneRenderMode;
   visualWorld?: SceneVisualWorld;
   visualTag?: HybridVisualTag;
@@ -625,9 +625,9 @@ export interface DirectorScene {
   featureTag?: string;
   /** True in Organic Story / Value Mode when this beat introduces the subtle soft brand mention */
   isSoftBrandMention?: boolean;
-  /** Concise 2-5 word stock B-roll search query matched to narration */
+  /** Concise 2-5 word B-roll scene query matched to narration */
   brollQuery?: string;
-  /** Bespoke cinematic Omni 1.2 Flash / Runware video generation prompt matched to narration */
+  /** Bespoke cinematic Omni 1.2 Flash video generation prompt matched to narration */
   brollPrompt?: string;
   /** Key into project.brollVideos when a real MP4 B-roll clip is attached */
   brollAssetId?: string;
@@ -681,7 +681,7 @@ export interface VoiceoverClipMap {
 export interface BrollVideoAsset {
   id: string;
   url: string;
-  source: 'omni' | 'veo' | 'pexels';
+  source: 'omni' | 'veo';
   modelUsed?: string;
   query: string;
   mimeType: string;
@@ -726,8 +726,6 @@ export interface ApiHealthReport {
 }
 
 export interface ServerCapabilities {
-  hasPexelsKey: boolean;
-  hasElevenLabsKey: boolean;
   hasFfmpeg: boolean;
 }
 
@@ -995,7 +993,6 @@ export const VOICE_VIBE_CONFIG: Record<
     label: string;
     voiceName: StudioVoiceName;
     styleInstruction: string;
-    elevenLabsVoiceId: string;
   }
 > = {
   confident_founder: {
@@ -1003,21 +1000,18 @@ export const VOICE_VIBE_CONFIG: Record<
     voiceName: 'Kore',
     styleInstruction:
       'Warm, grounded, confident human storyteller speaking like a trusted peer in conversation, natural rhythm and gentle breath pauses, zero stiff corporate PowerPoint delivery',
-    elevenLabsVoiceId: 'JBFqnCBsd6RMkjVDRZzb',
   },
   warm_storyteller: {
     label: 'Warm Storyteller',
     voiceName: 'Zephyr',
     styleInstruction:
       'Intimate, empathetic, relatable human narrator moving smoothly from everyday tension into calm relief, conversational phrasing with genuine warmth, never salesy or robotic',
-    elevenLabsVoiceId: 'EXAVITQu4vr4xnSDxMaL',
   },
   crisp_tech_launch: {
     label: 'Crisp Tech Launch',
     voiceName: 'Puck',
     styleInstruction:
       'Sharp, modern, articulate human storyteller with crisp rhythmic pacing, relaxed authority and natural inflection, never announcer-style or stiff',
-    elevenLabsVoiceId: 'TxGEqnHWrfWFTfGW9XjX',
   },
 };
 

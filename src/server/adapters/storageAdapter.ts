@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND_ASSETS_DIR } from '../dataStore';
 
+export const YANDEX_S3_ENDPOINT = 'https://storage.yandexcloud.net';
+export const YANDEX_S3_REGION = 'ru-central1';
+
 export interface S3StorageConfig {
   configured: boolean;
   endpoint: string;
@@ -14,22 +17,19 @@ export interface S3StorageConfig {
 }
 
 export function getS3StorageConfig(): S3StorageConfig {
-  const endpoint = (process.env.S3_ENDPOINT || '').trim().replace(/\/+$/, '');
-  const region = (process.env.S3_REGION || 'ru-central1').trim();
-  const bucket = (process.env.S3_BUCKET || '').trim();
-  const accessKeyId = (process.env.S3_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.S3_SECRET_ACCESS_KEY || '').trim();
-  const publicBaseUrl = (process.env.S3_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  const bucket = (process.env.YANDEX_S3_BUCKET || '').trim();
+  const accessKeyId = (process.env.YANDEX_S3_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.YANDEX_S3_SECRET_ACCESS_KEY || '').trim();
 
-  const configured = Boolean(endpoint && bucket && accessKeyId && secretAccessKey);
+  const configured = Boolean(bucket && accessKeyId && secretAccessKey);
   return {
     configured,
-    endpoint,
-    region,
+    endpoint: YANDEX_S3_ENDPOINT,
+    region: YANDEX_S3_REGION,
     bucket,
     accessKeyId,
     secretAccessKey,
-    publicBaseUrl: publicBaseUrl || (endpoint && bucket ? `${endpoint}/${bucket}` : ''),
+    publicBaseUrl: bucket ? `${YANDEX_S3_ENDPOINT}/${bucket}` : '',
   };
 }
 
@@ -42,11 +42,11 @@ function hmacSha256(key: string | Buffer, data: string): Buffer {
 }
 
 /**
- * Computes AWS Signature V4 headers for any S3-compatible endpoint
- * (including Yandex Cloud Object Storage: https://storage.yandexcloud.net).
+ * Computes AWS Signature V4 headers for Yandex Cloud Object Storage
+ * (https://storage.yandexcloud.net, region ru-central1).
  */
 export function buildS3SigV4Headers(params: {
-  method: 'PUT' | 'GET' | 'DELETE';
+  method: 'PUT' | 'GET' | 'HEAD' | 'DELETE';
   url: URL;
   region: string;
   accessKeyId: string;
@@ -65,6 +65,11 @@ export function buildS3SigV4Headers(params: {
     .map((seg) => encodeURIComponent(decodeURIComponent(seg)))
     .join('/');
 
+  const canonicalQuery = Array.from(params.url.searchParams.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+
   const canonicalHeaders =
     `content-type:${params.contentType}\n` +
     `host:${host}\n` +
@@ -75,7 +80,7 @@ export function buildS3SigV4Headers(params: {
   const canonicalRequest = [
     params.method,
     canonicalUri,
-    '',
+    canonicalQuery,
     canonicalHeaders,
     signedHeaders,
     payloadHash,
@@ -103,6 +108,61 @@ export function buildS3SigV4Headers(params: {
   };
 }
 
+/**
+ * Live signed bucket readiness ping against Yandex Cloud Object Storage.
+ * Never returns raw keys or signatures.
+ */
+export async function pingYandexS3(): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}> {
+  const started = Date.now();
+  const cfg = getS3StorageConfig();
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      detail: 'YANDEX_S3_* credentials are not set — using local disk asset storage.',
+    };
+  }
+  try {
+    const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}?list-type=2&max-keys=1`);
+    const headers = buildS3SigV4Headers({
+      method: 'GET',
+      url: targetUrl,
+      region: cfg.region,
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+      contentType: 'application/octet-stream',
+      payload: Buffer.alloc(0),
+    });
+    const resp = await fetch(targetUrl.toString(), {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (resp.ok) {
+      return {
+        ok: true,
+        latencyMs: Date.now() - started,
+        detail: `Yandex S3 bucket reachable (${cfg.region}).`,
+      };
+    }
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: `Yandex S3 returned HTTP ${resp.status} — verify bucket name and static access key permissions.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: err instanceof Error ? err.message.slice(0, 140) : 'Unable to reach Yandex S3.',
+    };
+  }
+}
+
 export interface StoredObjectResult {
   url: string;
   key: string;
@@ -112,8 +172,8 @@ export interface StoredObjectResult {
 
 /**
  * Stores a tenant-scoped asset (`vault/{companyId}/{subBrandId}/{productId}/{fileName}`)
- * in S3-compatible storage (Yandex Cloud Object Storage) when configured, falling back
- * cleanly to confined local disk storage (`data/brand-assets/`) in local dev.
+ * in Yandex Cloud Object Storage when configured, falling back cleanly to confined
+ * local disk storage (`data/brand-assets/`) in local dev.
  */
 export async function storeVaultAssetObject(params: {
   companyId: string;
@@ -135,7 +195,7 @@ export async function storeVaultAssetObject(params: {
   const cfg = getS3StorageConfig();
   if (cfg.configured) {
     try {
-      const targetUrl = new URL(`${cfg.endpoint}/${cfg.bucket}/${objectKey}`);
+      const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${objectKey}`);
       const headers = buildS3SigV4Headers({
         method: 'PUT',
         url: targetUrl,
@@ -149,6 +209,7 @@ export async function storeVaultAssetObject(params: {
         method: 'PUT',
         headers,
         body: new Uint8Array(params.buffer),
+        signal: AbortSignal.timeout(10_000),
       });
       if (resp.ok) {
         return {

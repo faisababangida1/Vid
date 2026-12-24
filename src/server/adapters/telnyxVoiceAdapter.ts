@@ -96,7 +96,7 @@ export async function synthesizeReplyWithTelnyx(text: string): Promise<VoiceTtsR
   }
 
   try {
-    const voice = process.env.TELNYX_VOICE_ID?.trim() || 'Telnyx.NaturalHD.astra';
+    const voice = 'Telnyx.NaturalHD.astra';
     const resp = await fetch('https://api.telnyx.com/v2/ai/audio/speech', {
       method: 'POST',
       headers: {

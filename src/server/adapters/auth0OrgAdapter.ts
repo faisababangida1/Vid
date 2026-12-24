@@ -11,12 +11,11 @@ export interface Auth0OrgConfig {
 export function getAuth0OrgConfig(): Auth0OrgConfig {
   const domain = (process.env.AUTH0_DOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const audience = (process.env.AUTH0_AUDIENCE || '').trim();
-  const requiredOrgId = (process.env.AUTH0_ORG_ID || '').trim();
   return {
     configured: Boolean(domain && audience),
     domain,
     audience,
-    requiredOrgId,
+    requiredOrgId: '',
   };
 }
 

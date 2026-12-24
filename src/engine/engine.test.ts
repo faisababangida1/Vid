@@ -102,11 +102,16 @@ import {
   inferDirectorIntent,
 } from './intentRouter';
 import {
+  VOYAGE_EMBEDDING_MODEL,
   normalizeVaultHierarchy,
   queryIsolatedTasteMemory,
   vaultSelectionToCompanyWorkspace,
-} from '../server/adapters/mongoVaultAdapter';
-import { buildS3SigV4Headers } from '../server/adapters/storageAdapter';
+} from '../server/adapters/vaultStoreAdapter';
+import {
+  YANDEX_S3_ENDPOINT,
+  YANDEX_S3_REGION,
+  buildS3SigV4Headers,
+} from '../server/adapters/storageAdapter';
 import { extractReferenceVideoInE2b } from '../server/adapters/e2bAdapter';
 import {
   buildBlenderCyclesScript,
@@ -1128,14 +1133,57 @@ test('Google Colab Remote MCP enforces single-use CSRF state, Bearer + X-Goog-Us
   assert.ok(script.includes('READY_CYCLES_GPU_A100'));
 });
 
-test('.env.example hygiene includes Google Colab OAuth vars and zero deprecated Pexels/ElevenLabs references', () => {
+test('.env.example hygiene & hardcoded provider defaults keep active/dormant env vars clean and delete duplicate/bloat vars', () => {
   const envExample = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');
-  assert.ok(envExample.includes('GOOGLE_CLIENT_ID'));
-  assert.ok(envExample.includes('GOOGLE_CLIENT_SECRET'));
-  assert.ok(envExample.includes('OAUTH_REDIRECT_URI'));
-  assert.ok(envExample.includes('COLAB_QUOTA_PROJECT'));
-  assert.equal(envExample.includes('PEXELS_API_KEY'), false);
-  assert.equal(envExample.includes('ELEVENLABS_API_KEY'), false);
+
+  // Active Core Env Vars
+  for (const requiredActive of [
+    'GEMINI_API_KEY',
+    'E2B_API_KEY',
+    'NIMBLE_API_KEY',
+    'TELNYX_API_KEY',
+    'VOYAGE_API_KEY',
+    'YANDEX_S3_BUCKET',
+    'YANDEX_S3_ACCESS_KEY_ID',
+    'YANDEX_S3_SECRET_ACCESS_KEY',
+    'YANDEX_DATABASE_URL',
+  ]) {
+    assert.ok(envExample.includes(requiredActive), `Missing active var ${requiredActive} in .env.example`);
+  }
+
+  // Dormant Ready-for-Launch Env Vars
+  for (const requiredDormant of [
+    'GOOGLE_CLIENT_ID',
+    'GOOGLE_CLIENT_SECRET',
+    'OAUTH_REDIRECT_URI',
+    'COLAB_QUOTA_PROJECT',
+    'AUTH0_DOMAIN',
+    'AUTH0_AUDIENCE',
+  ]) {
+    assert.ok(envExample.includes(requiredDormant), `Missing dormant var ${requiredDormant} in .env.example`);
+  }
+
+  // Deleted duplicate/unowned providers and removed config-bloat vars MUST NOT appear
+  for (const bannedVar of [
+    'MONGODB_URI',
+    'MONGODB_DB_NAME',
+    'RUNWARE_API_KEY',
+    'PEXELS_API_KEY',
+    'ELEVENLABS_API_KEY',
+    'S3_ENDPOINT',
+    'S3_REGION',
+    'VOYAGE_MODEL',
+    'TELNYX_VOICE_ID',
+    'ALLOWED_ORIGINS',
+    'AUTH0_ORG_ID',
+  ]) {
+    assert.equal(envExample.includes(bannedVar), false, `Banned/removed env var still present: ${bannedVar}`);
+  }
+
+  // Hardcoded clean defaults
+  assert.equal(YANDEX_S3_ENDPOINT, 'https://storage.yandexcloud.net');
+  assert.equal(YANDEX_S3_REGION, 'ru-central1');
+  assert.equal(VOYAGE_EMBEDDING_MODEL, 'voyage-3.5-lite');
 });
 
 

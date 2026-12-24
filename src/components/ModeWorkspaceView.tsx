@@ -74,7 +74,7 @@ const MODE_META: Record<
   },
   cinema_ai: {
     title: 'Cinema AI',
-    subtitle: 'Generative live-action people, environments, and B-roll via Runware & Gemini Omni.',
+    subtitle: 'Generative live-action people, environments, and B-roll via Gemini Omni 1.2 Flash & Nano Banana 3.',
     ctaLabel: 'Generate Cinema Clips',
   },
   hybrid_mix: {
@@ -127,7 +127,7 @@ export const ModeWorkspaceView: React.FC<ModeWorkspaceViewProps> = ({
 
   // Mode-tailored controls
   const [selectedShader, setSelectedShader] = useState<ShaderPreset>('fluted_glass');
-  const [runwareModel, setRunwareModel] = useState<'wan-3.0' | 'ltx-2.5' | 'kling-4.0'>('wan-3.0');
+  const [cinemaLook, setCinemaLook] = useState<'documentary_35mm' | 'editorial_macro' | 'handheld_verite'>('documentary_35mm');
   const [cinemaPrompt, setCinemaPrompt] = useState(
     `Cinematic 35mm footage for ${activeProduct.name}: authentic founder & team workflow in warm natural light.`
   );
@@ -207,7 +207,7 @@ export const ModeWorkspaceView: React.FC<ModeWorkspaceViewProps> = ({
 
     if (mode === 'cinema_ai') {
       onStartBackgroundJob(
-        `Cinema AI (${runwareModel}) footage for ${activeProduct.name}: ${cinemaPrompt}`,
+        `Cinema AI (Gemini Omni · ${cinemaLook.replace('_', ' ')}) footage for ${activeProduct.name}: ${cinemaPrompt}`,
         'cinema_ai'
       );
       return;
@@ -307,20 +307,26 @@ export const ModeWorkspaceView: React.FC<ModeWorkspaceViewProps> = ({
         {mode === 'cinema_ai' && (
           <div className="space-y-5">
             <div className="space-y-2">
-              <span className="text-xs font-medium text-[#BFC9C1]">Runware Video Model</span>
+              <span className="text-xs font-medium text-[#BFC9C1]">Gemini Omni Camera Look</span>
               <div className="grid grid-cols-3 gap-2">
-                {(['wan-3.0', 'ltx-2.5', 'kling-4.0'] as const).map((m) => (
+                {(
+                  [
+                    ['documentary_35mm', '35mm Doc'],
+                    ['editorial_macro', 'Macro'],
+                    ['handheld_verite', 'Handheld'],
+                  ] as const
+                ).map(([lookId, label]) => (
                   <button
-                    key={m}
+                    key={lookId}
                     type="button"
-                    onClick={() => setRunwareModel(m)}
-                    className={`h-9 rounded-lg border text-xs font-mono cursor-pointer transition-colors ${
-                      runwareModel === m
+                    onClick={() => setCinemaLook(lookId)}
+                    className={`h-9 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                      cinemaLook === lookId
                         ? 'bg-[#F4835B]/15 border-[#F4835B]/60 text-[#FFF1DC]'
                         : 'bg-[#111618] border-[#BFC9C1]/10 text-[#BFC9C1]'
                     }`}
                   >
-                    {m}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -408,7 +414,7 @@ export const ModeWorkspaceView: React.FC<ModeWorkspaceViewProps> = ({
                 <div className="text-[11px] text-[#6E7E7B]">
                   {colabConnected
                     ? 'OAuth connected · remote GPU ready'
-                    : 'Not connected · runs local WebGPU fallback'}
+                    : 'Dormant until launch · routing via E2B / WebGPU'}
                 </div>
               </div>
               <button

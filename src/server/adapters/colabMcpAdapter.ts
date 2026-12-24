@@ -16,6 +16,7 @@ export interface ColabOAuthConfig {
   redirectUri: string;
   quotaProject: string;
   configured: boolean;
+  dormant: boolean;
 }
 
 export interface ColabRenderJobEvent {
@@ -87,13 +88,16 @@ export function getColabOAuthConfig(): ColabOAuthConfig {
   const explicitRedirect = (process.env['OAUTH_REDIRECT_URI'] || '').trim();
   const redirectUri = explicitRedirect || `${getAppOrigin()}${COLAB_OAUTH_CALLBACK_PATH}`;
   const quotaProject = (process.env['COLAB_QUOTA_PROJECT'] || '').trim();
+  const dormant = !explicitRedirect;
 
   return {
     clientId,
     clientSecret,
     redirectUri,
     quotaProject,
-    configured: Boolean(clientId && clientSecret),
+    // Dormant until OAUTH_REDIRECT_URI is explicitly populated for production launch
+    configured: Boolean(clientId && clientSecret && explicitRedirect),
+    dormant,
   };
 }
 
@@ -470,7 +474,9 @@ export function startColabRenderJob(params: {
         type: 'log',
         stage: 'Planning',
         percent: 28,
-        message: `Google Colab OAuth not connected — running local WebGPU/Blender shader preview fallback for ${params.gpuRuntime} profile.`,
+        message: `Google Colab MCP dormant — routing 3D Studio preview through ${
+          process.env.E2B_API_KEY?.trim() ? 'E2B sandbox + WebGPU' : 'local WebGPU shader stage'
+        } (${params.gpuRuntime} profile).`,
       });
     }
 

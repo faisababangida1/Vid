@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Pool } from 'pg';
 import { cleanPublicDomain } from '../../engine/brandUtils';
 import { normalizeStyleBible } from '../../engine/visualDirection';
 import type {
@@ -15,14 +16,175 @@ import { BRAND_DATA_DIR, readPersistedWorkspaces } from '../dataStore';
 
 export const VAULT_FILE = path.resolve(BRAND_DATA_DIR, 'vault.json');
 export const VAULT_EXAMPLE_FILE = path.resolve(BRAND_DATA_DIR, 'vault.example.json');
+export const VOYAGE_EMBEDDING_MODEL = 'voyage-3.5-lite';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
 
-export function isMongoConfigured(): boolean {
-  return Boolean(process.env.MONGODB_URI?.trim());
+let cachedPgPool: Pool | null = null;
+let cachedPgUrl = '';
+let pgTablesReady = false;
+
+export function isYandexPostgresConfigured(): boolean {
+  return Boolean(process.env.YANDEX_DATABASE_URL?.trim());
 }
 
 export function isVoyageConfigured(): boolean {
   return Boolean(process.env.VOYAGE_API_KEY?.trim());
+}
+
+function getYandexPostgresPool(): Pool | null {
+  const connUrl = (process.env.YANDEX_DATABASE_URL || '').trim();
+  if (!connUrl) return null;
+
+  if (cachedPgPool && cachedPgUrl === connUrl) {
+    return cachedPgPool;
+  }
+
+  if (cachedPgPool) {
+    void cachedPgPool.end().catch(() => {});
+    cachedPgPool = null;
+    pgTablesReady = false;
+  }
+
+  const disableSsl = /sslmode=disable/i.test(connUrl);
+  cachedPgUrl = connUrl;
+  cachedPgPool = new Pool({
+    connectionString: connUrl,
+    max: 4,
+    idleTimeoutMillis: 15_000,
+    connectionTimeoutMillis: 4_500,
+    ssl: disableSsl ? false : { rejectUnauthorized: false },
+  });
+  cachedPgPool.on('error', () => {
+    // Prevent unhandled pool idle-client errors from crashing Express in local dev
+  });
+  return cachedPgPool;
+}
+
+async function ensureYandexVaultTables(pool: Pool): Promise<void> {
+  if (pgTablesReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pulsecut_vault_state (
+      id TEXT PRIMARY KEY,
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pulsecut_taste_memory (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      sub_brand_id TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      polarity TEXT NOT NULL,
+      lesson TEXT NOT NULL,
+      source TEXT NOT NULL,
+      embedding JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  pgTablesReady = true;
+}
+
+/**
+ * Live health ping against Yandex Managed PostgreSQL using a parameterized read-only query.
+ * Never returns raw connection strings, host passwords, or credentials in error messages.
+ */
+export async function pingYandexPostgres(): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}> {
+  const started = Date.now();
+  const pool = getYandexPostgresPool();
+  if (!pool) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      detail: 'YANDEX_DATABASE_URL is not set — using local vault.json fallback.',
+    };
+  }
+  try {
+    await pool.query('SELECT 1 AS ok');
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      detail: 'Connected to Yandex PostgreSQL (SELECT 1 succeeded).',
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : 'PostgreSQL connection failed';
+    const sanitized = raw.replace(/postgres(?:ql)?:\/\/[^\s]+/gi, '[redacted-db-url]').slice(0, 160);
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: sanitized || 'PostgreSQL handshake failed.',
+    };
+  }
+}
+
+/**
+ * Best-effort async write-through to Yandex Managed PostgreSQL using parameterized queries.
+ * Local vault.json remains immediately consistent so UI mutations never block or fail offline.
+ */
+export async function syncVaultToYandexPostgres(vault: VaultHierarchy): Promise<boolean> {
+  const pool = getYandexPostgresPool();
+  if (!pool) return false;
+  try {
+    await ensureYandexVaultTables(pool);
+    await pool.query(
+      `INSERT INTO pulsecut_vault_state (id, payload, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+      ['primary', JSON.stringify(vault)]
+    );
+
+    for (const mem of vault.tasteMemory.slice(0, 60)) {
+      await pool.query(
+        `INSERT INTO pulsecut_taste_memory
+           (id, company_id, sub_brand_id, product_id, polarity, lesson, source, embedding, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)
+         ON CONFLICT (id) DO UPDATE SET
+           polarity = EXCLUDED.polarity,
+           lesson = EXCLUDED.lesson,
+           embedding = EXCLUDED.embedding`,
+        [
+          mem.id,
+          mem.companyId,
+          mem.subBrandId,
+          mem.productId,
+          mem.polarity,
+          mem.lesson,
+          mem.source,
+          JSON.stringify(mem.embedding || []),
+          mem.createdAt || new Date().toISOString(),
+        ]
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Optional startup hydration from Yandex Managed PostgreSQL when YANDEX_DATABASE_URL is set.
+ * Fails silently into local vault.json fallback if offline or tables are empty.
+ */
+export async function hydrateVaultFromYandexPostgres(): Promise<void> {
+  const pool = getYandexPostgresPool();
+  if (!pool) return;
+  try {
+    await ensureYandexVaultTables(pool);
+    const res = await pool.query<{ payload: Partial<VaultHierarchy> }>(
+      'SELECT payload FROM pulsecut_vault_state WHERE id = $1 LIMIT 1',
+      ['primary']
+    );
+    const row = res.rows[0]?.payload;
+    if (row && Array.isArray(row.products) && row.products.length > 0) {
+      writeVaultHierarchy(normalizeVaultHierarchy(row));
+    }
+  } catch {
+    // Graceful local JSON fallback on startup
+  }
 }
 
 export function sanitizeEntityId(raw: unknown, fallbackPrefix: string): string {
@@ -90,7 +252,7 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 }
 
 /**
- * Generates an embedding via Voyage AI when `VOYAGE_API_KEY` is configured,
+ * Generates an embedding via Voyage AI (`voyage-3.5-lite`) when `VOYAGE_API_KEY` is configured,
  * falling back seamlessly to deterministic local cosine embeddings in local dev.
  */
 export async function embedTasteText(text: string): Promise<{
@@ -100,7 +262,6 @@ export async function embedTasteText(text: string): Promise<{
   const apiKey = process.env.VOYAGE_API_KEY?.trim();
   if (apiKey) {
     try {
-      const model = process.env.VOYAGE_MODEL?.trim() || 'voyage-3-lite';
       const resp = await fetch('https://api.voyageai.com/v1/embeddings', {
         method: 'POST',
         headers: {
@@ -108,9 +269,10 @@ export async function embedTasteText(text: string): Promise<{
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model,
+          model: VOYAGE_EMBEDDING_MODEL,
           input: [text.slice(0, 1800)],
         }),
+        signal: AbortSignal.timeout(8_000),
       });
       if (resp.ok) {
         const data = (await resp.json()) as { data?: Array<{ embedding?: number[] }> };
@@ -420,7 +582,10 @@ export async function queryIsolatedTasteMemory(params: {
     const sim =
       itemVec.length === queryVec.length
         ? cosineSimilarity(queryVec, itemVec)
-        : cosineSimilarity(computeDeterministicEmbedding(params.queryText), computeDeterministicEmbedding(item.lesson));
+        : cosineSimilarity(
+            computeDeterministicEmbedding(params.queryText),
+            computeDeterministicEmbedding(item.lesson)
+          );
     return { ...item, similarity: Number(sim.toFixed(4)) };
   });
 

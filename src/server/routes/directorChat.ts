@@ -15,7 +15,7 @@ import {
   queryIsolatedTasteMemory,
   readVaultHierarchy,
   vaultSelectionToCompanyWorkspace,
-} from '../adapters/mongoVaultAdapter';
+} from '../adapters/vaultStoreAdapter';
 import { generateStructuredFlashLite } from '../clients';
 import { createIpRateLimiter } from '../security';
 

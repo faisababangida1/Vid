@@ -354,97 +354,6 @@ function concatenatePcmWavBuffers(wavBuffers: Buffer[], gapMs = 140): Buffer {
   return Buffer.concat([header, combinedPcm]);
 }
 
-async function synthesizeWithElevenLabs(options: {
-  apiKey: string;
-  voiceId: string;
-  transcript: string;
-}): Promise<{
-  audioBase64: string;
-  totalDurationMs: number;
-  firstSpeechMs: number;
-  lastSpeechMs: number;
-  wordsJson: string;
-}> {
-  const safeVoiceId = /^[a-zA-Z0-9]{10,36}$/.test(options.voiceId)
-    ? options.voiceId
-    : 'JBFqnCBsd6RMkjVDRZzb';
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${safeVoiceId}/with-timestamps?output_format=mp3_44100_128`;
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'xi-api-key': options.apiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      text: options.transcript,
-      model_id: 'eleven_turbo_v2_5',
-      voice_settings: {
-        stability: 0.42,
-        similarity_boost: 0.78,
-        style: 0.35,
-        use_speaker_boost: true,
-      },
-    }),
-  });
-
-  if (!resp.ok) {
-    throw new Error(`ElevenLabs HTTP ${resp.status}`);
-  }
-
-  const payload = (await resp.json()) as {
-    audio_base64?: string;
-    alignment?: {
-      characters?: string[];
-      character_start_times_seconds?: number[];
-      character_end_times_seconds?: number[];
-    };
-  };
-
-  if (!payload.audio_base64) {
-    throw new Error('ElevenLabs returned empty audio_base64.');
-  }
-
-  const chars = payload.alignment?.characters || [];
-  const starts = payload.alignment?.character_start_times_seconds || [];
-  const ends = payload.alignment?.character_end_times_seconds || [];
-
-  const words: WordTimeEntry[] = [];
-  let curWord = '';
-  let curStart = 0;
-  let curEnd = 0;
-
-  for (let i = 0; i < chars.length; i++) {
-    const ch = chars[i];
-    const st = Math.round((starts[i] ?? 0) * 1000);
-    const en = Math.round((ends[i] ?? (starts[i] ?? 0) + 0.06) * 1000);
-    if (/\s/.test(ch)) {
-      if (curWord) {
-        words.push({ word: curWord, startMs: curStart, endMs: Math.max(curStart + 60, curEnd) });
-        curWord = '';
-      }
-    } else {
-      if (!curWord) curStart = st;
-      curWord += ch;
-      curEnd = en;
-    }
-  }
-  if (curWord) {
-    words.push({ word: curWord, startMs: curStart, endMs: Math.max(curStart + 60, curEnd) });
-  }
-
-  const firstSpeechMs = words.length ? Math.max(20, words[0].startMs) : 50;
-  const lastSpeechMs = words.length ? words[words.length - 1].endMs : 26000;
-  const totalDurationMs = Math.max(1000, lastSpeechMs + 280);
-
-  return {
-    audioBase64: payload.audio_base64,
-    totalDurationMs,
-    firstSpeechMs,
-    lastSpeechMs,
-    wordsJson: JSON.stringify(words),
-  };
-}
-
 export function createTtsRouter(): Router {
   const router = Router();
   const ttsRateLimit = createIpRateLimiter({
@@ -464,8 +373,6 @@ export function createTtsRouter(): Router {
       const voiceName = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'].includes(req.body?.voiceName)
         ? String(req.body.voiceName)
         : 'Kore';
-      const voiceEngine = req.body?.voiceEngine === 'elevenlabs' ? 'elevenlabs' : 'gemini_tts';
-      const elevenLabsVoiceId = String(req.body?.elevenLabsVoiceId || 'JBFqnCBsd6RMkjVDRZzb');
       const styleInstruction =
         sanitizeTrailerCopy(
           String(
