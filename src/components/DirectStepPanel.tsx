@@ -1,16 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
+  Check,
+  ClipboardList,
   Film,
   Loader2,
   MessageSquare,
+  Plus,
   RefreshCw,
   Send,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   CONTENT_MODE_CONFIG,
+  DIRECTIONAL_LIGHTING_PRESETS,
   DURATION_PRESETS,
+  LENS_FOV_PRESETS,
   NARRATIVE_SCOPE_CONFIG,
   VIRAL_HOOK_FRAMEWORKS,
   VISUAL_DIRECTION_CONFIG,
@@ -19,10 +26,15 @@ import {
   type BrandProfile,
   type CompanyWorkspace,
   type ContentMode,
+  type DirectionalLightingPreset,
+  type LensFovPreset,
   type NarrativeScope,
+  type PreFlightInterviewAnswers,
+  type ShutterAnglePreset,
   type StrategistBlueprint,
   type StrategistChatMessage,
   type StrategistConceptCard,
+  type StyleBible,
   type TargetDurationSec,
   type TrailerProject,
   type ViralHookFramework,
@@ -35,6 +47,7 @@ import {
   buildSpokenTtsScript,
   cleanPublicDomain,
 } from '../engine/brandUtils';
+import { appendStyleBibleRule, normalizeStyleBible } from '../engine/visualDirection';
 import { estimateMediaCost } from '../engine/workspaceStore';
 import { safeFetchJson } from '../utils/safeFetchJson';
 
@@ -181,6 +194,26 @@ export const DirectStepPanel: React.FC<DirectStepPanelProps> = ({
   const [chatInput, setChatInput] = useState('');
   const [isChatting, setIsChatting] = useState(false);
 
+  // 4-Question Pre-Flight Interview state (locks a beat table before full generation)
+  const [showPreFlight, setShowPreFlight] = useState(false);
+  const [preFlightAnswers, setPreFlightAnswers] = useState<PreFlightInterviewAnswers>(() => ({
+    hookAngle: workspace.corePainPoints[0] || 'Expose the silent daily workflow bottleneck',
+    targetMood: project.visualDirection,
+    focalProductMoment:
+      workspace.connectedFeaturesList[0]?.title || `${workspace.productName} live workflow`,
+    narratorPace: 'crisp_modern',
+  }));
+  const [preFlightLocked, setPreFlightLocked] = useState(false);
+
+  // Workspace Style Bible state (optics, 6 lighting presets, pacing, and M+/M- learned memory)
+  const [showStyleBible, setShowStyleBible] = useState(false);
+  const [styleBible, setStyleBible] = useState<StyleBible>(() =>
+    normalizeStyleBible(project.styleBible || workspace.styleBible)
+  );
+  const [newRulePolarity, setNewRulePolarity] = useState<'M+' | 'M-'>('M+');
+  const [newRuleText, setNewRuleText] = useState('');
+  const [styleBibleSavedNotice, setStyleBibleSavedNotice] = useState<string | null>(null);
+
   const prevEpochRef = useRef(workspaceEpoch);
   const prevWsIdRef = useRef(workspace.id);
 
@@ -193,7 +226,16 @@ export const DirectStepPanel: React.FC<DirectStepPanelProps> = ({
     setPitchedConcepts(null);
     setSelectedConceptId(null);
     setActiveBlueprint(null);
+    setPreFlightLocked(false);
     setPitchError(null);
+    setStyleBible(normalizeStyleBible(workspace.styleBible));
+    setPreFlightAnswers({
+      hookAngle: workspace.corePainPoints[0] || 'Expose the silent daily workflow bottleneck',
+      targetMood: project.visualDirection,
+      focalProductMoment:
+        workspace.connectedFeaturesList[0]?.title || `${workspace.productName} live workflow`,
+      narratorPace: 'crisp_modern',
+    });
     setChatMessages([
       {
         id: `welcome-${workspace.id}-${workspaceEpoch}`,
@@ -201,7 +243,198 @@ export const DirectStepPanel: React.FC<DirectStepPanelProps> = ({
         text: `Switched to ${workspace.productName} (${workspace.domain}). Choose your mode, runtime, and story angle or type a creative note below.`,
       },
     ]);
-  }, [workspaceEpoch, workspace.id, workspace.productName, workspace.domain]);
+  }, [
+    workspaceEpoch,
+    workspace.id,
+    workspace.productName,
+    workspace.domain,
+    workspace.styleBible,
+    workspace.corePainPoints,
+    workspace.connectedFeaturesList,
+    project.visualDirection,
+  ]);
+
+  const persistStyleBible = (nextBible: StyleBible, toastMsg?: string) => {
+    setStyleBible(nextBible);
+    onUpdateProject((prev) => ({
+      ...prev,
+      styleBible: nextBible,
+      format: {
+        ...prev.format,
+        fps: nextBible.cameraFps,
+        shutterAngleDeg: nextBible.shutterAngleDeg,
+      },
+    }));
+    void safeFetchJson(`/api/workspaces/${encodeURIComponent(workspace.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...workspace, styleBible: nextBible }),
+    }).catch(() => {});
+    if (toastMsg) {
+      setStyleBibleSavedNotice(toastMsg);
+      setTimeout(() => setStyleBibleSavedNotice(null), 2200);
+    }
+  };
+
+  const handleAddStyleRule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newRuleText.trim();
+    if (!trimmed) return;
+    const next = appendStyleBibleRule(styleBible, newRulePolarity, trimmed);
+    setNewRuleText('');
+    persistStyleBible(next, `Saved ${newRulePolarity} rule to workspace Style Bible.`);
+  };
+
+  const handleRemoveStyleRule = (ruleId: string) => {
+    const next: StyleBible = {
+      ...styleBible,
+      learnedRules: styleBible.learnedRules.filter((r) => r.id !== ruleId),
+    };
+    persistStyleBible(next);
+  };
+
+  const handleLockPreFlightBeatTable = () => {
+    const domain = cleanPublicDomain(workspace.domain || project.brand.url, 'example.com');
+    const speechOpts = {
+      productName: workspace.productName,
+      spokenPronunciation: workspace.spokenPronunciation,
+    };
+    const matchedFeat =
+      workspace.connectedFeaturesList.find(
+        (f) => f.title.toLowerCase() === preFlightAnswers.focalProductMoment.toLowerCase()
+      ) || workspace.connectedFeaturesList[0];
+    const paceVoice: VoiceVibePreset =
+      preFlightAnswers.narratorPace === 'measured_warm'
+        ? 'warm_storyteller'
+        : preFlightAnswers.narratorPace === 'rapid_kinetic'
+          ? 'crisp_tech_launch'
+          : 'confident_founder';
+    const beatDur =
+      preFlightAnswers.narratorPace === 'rapid_kinetic'
+        ? 1.8
+        : preFlightAnswers.narratorPace === 'measured_warm'
+          ? 2.5
+          : 2.1;
+
+    const lockedBlueprint: StrategistBlueprint = {
+      title: `${preFlightAnswers.focalProductMoment} — Locked Pre-Flight`,
+      mixCategory: 'empathy_60',
+      audienceDoor: workspace.audienceProfile.slice(0, 48),
+      hookLine: preFlightAnswers.hookAngle,
+      emotionalAngle: matchedFeat?.summary || workspace.tagline,
+      visualDirection: preFlightAnswers.targetMood,
+      contentMode: project.contentMode,
+      narrativeScope: project.narrativeScope,
+      hookFramework: project.hookFramework,
+      targetDurationSec: project.targetDurationSec,
+      scenes: [
+        {
+          sceneNumber: 1,
+          beatRole: 'mirror',
+          durationSec: beatDur,
+          visualTag: 'OMNI LIVE VIDEO',
+          featureTag: matchedFeat?.tag,
+          headline: buildCleanDisplayText(preFlightAnswers.hookAngle.slice(0, 48), domain, speechOpts),
+          displayText: buildCleanDisplayText(preFlightAnswers.hookAngle.slice(0, 48), domain, speechOpts),
+          narrationLine: buildCleanDisplayText(preFlightAnswers.hookAngle, domain, speechOpts),
+          spokenText: buildSpokenTtsScript(preFlightAnswers.hookAngle, domain, speechOpts),
+          visualNote: 'Opening human documentary shot inside 0–3s hook window.',
+          soundCue: 'paper_rustle',
+        },
+        {
+          sceneNumber: 2,
+          beatRole: 'weight',
+          durationSec: beatDur,
+          visualTag: 'EDITORIAL MOTION',
+          featureTag: matchedFeat?.tag,
+          headline: 'The silent friction adds up',
+          displayText: 'The silent friction adds up',
+          narrationLine: buildCleanDisplayText(
+            workspace.corePainPoints[1] || preFlightAnswers.hookAngle,
+            domain,
+            speechOpts
+          ),
+          spokenText: buildSpokenTtsScript(
+            workspace.corePainPoints[1] || preFlightAnswers.hookAngle,
+            domain,
+            speechOpts
+          ),
+          visualNote: 'High-contrast editorial cutaway with 180ms pre-reveal silence drop.',
+          soundCue: 'soft_click',
+        },
+        {
+          sceneNumber: 3,
+          beatRole: 'relief',
+          durationSec: beatDur + 0.4,
+          visualTag: 'REAL PHONE UI',
+          featureTag: matchedFeat?.tag,
+          headline: buildCleanDisplayText(preFlightAnswers.focalProductMoment, domain, speechOpts),
+          displayText: buildCleanDisplayText(preFlightAnswers.focalProductMoment, domain, speechOpts),
+          narrationLine: buildCleanDisplayText(
+            `${preFlightAnswers.focalProductMoment}: ${matchedFeat?.summary || workspace.tagline}`,
+            domain,
+            speechOpts
+          ),
+          spokenText: buildSpokenTtsScript(
+            `${preFlightAnswers.focalProductMoment}: ${matchedFeat?.summary || workspace.tagline}`,
+            domain,
+            speechOpts
+          ),
+          visualNote: 'Macro 3D smartphone reveal with dolly push and crisp verified status badge.',
+          soundCue: 'bass_drop',
+        },
+        {
+          sceneNumber: 4,
+          beatRole: 'identity',
+          durationSec: 2.8,
+          visualTag: 'EDITORIAL MOTION',
+          headline:
+            project.contentMode === 'organic_value_story'
+              ? `Comment "${project.organicCommentKeyword || workspace.defaultCTAs.commentKeyword || 'SYSTEM'}"`
+              : `${workspace.productName} · ${domain}`,
+          displayText:
+            project.contentMode === 'organic_value_story'
+              ? `Comment "${project.organicCommentKeyword || workspace.defaultCTAs.commentKeyword || 'SYSTEM'}"`
+              : `${workspace.productName} · ${domain}`,
+          narrationLine: buildCleanDisplayText(
+            project.contentMode === 'organic_value_story'
+              ? workspace.defaultCTAs.organicCommentCta
+              : workspace.defaultCTAs.directProductCta,
+            domain,
+            speechOpts
+          ),
+          spokenText: buildSpokenTtsScript(
+            project.contentMode === 'organic_value_story'
+              ? workspace.defaultCTAs.organicCommentCta
+              : workspace.defaultCTAs.directProductCta,
+            domain,
+            speechOpts
+          ),
+          visualNote: 'Clean airy brand close with tripod lockoff and zero cluttered badges.',
+          soundCue: 'chime',
+        },
+      ],
+    };
+
+    setActiveBlueprint(lockedBlueprint);
+    setPreFlightLocked(true);
+    onSelectVisualDirection(preFlightAnswers.targetMood);
+    onUpdateProject((prev) => ({
+      ...prev,
+      voiceVibe: paceVoice,
+      voiceName: VOICE_VIBE_CONFIG[paceVoice].voiceName,
+      creativePrompt: `PRE-FLIGHT LOCKED: Hook="${preFlightAnswers.hookAngle}". Focal moment="${preFlightAnswers.focalProductMoment}". Pace=${preFlightAnswers.narratorPace}.`,
+      styleBible,
+    }));
+    setChatMessages((prev) => [
+      ...prev.slice(-8),
+      {
+        id: `preflight-${Date.now()}`,
+        role: 'strategist',
+        text: `Locked 4-beat Pre-Flight table (${VISUAL_DIRECTION_CONFIG[preFlightAnswers.targetMood].label} · ${preFlightAnswers.focalProductMoment}). Tap Produce Film to compile with your Style Bible.`,
+      },
+    ]);
+  };
 
   const concepts = pitchedConcepts && pitchedConcepts.length > 0 ? pitchedConcepts : seededConcepts;
   const costEstimate = useMemo(
@@ -689,31 +922,406 @@ export const DirectStepPanel: React.FC<DirectStepPanelProps> = ({
               <Film className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="text-slate-200 leading-snug">{costEstimate.summaryLabel}</span>
             </div>
+
+            {/* Workspace Style Bible & M+/M- Learned Memory */}
+            <div
+              data-testid="style-bible-panel"
+              className="rounded-xl bg-[#080B12] border border-[#1E2738] overflow-hidden"
+            >
+              <button
+                type="button"
+                data-testid="style-bible-toggle"
+                aria-expanded={showStyleBible}
+                onClick={() => setShowStyleBible((prev) => !prev)}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#0E1422] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <BookOpen className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="text-xs font-semibold text-slate-200">Workspace Style Bible</span>
+                  <span className="text-[10px] font-mono text-slate-400 truncate">
+                    {styleBible.lensFovDeg}° · {DIRECTIONAL_LIGHTING_PRESETS[styleBible.lightingPreset].shortLabel} · {styleBible.learnedRules.length} rules
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono text-sky-400 shrink-0">
+                  {showStyleBible ? 'Hide' : 'Configure'}
+                </span>
+              </button>
+
+              {showStyleBible && (
+                <div className="px-3 pb-3 pt-2 border-t border-[#1A2232] space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor="sb-lighting" className="block text-[10px] text-slate-400 mb-1">
+                        Lighting Source (6 Presets)
+                      </label>
+                      <select
+                        id="sb-lighting"
+                        data-testid="style-bible-lighting-select"
+                        value={styleBible.lightingPreset}
+                        onChange={(e) =>
+                          persistStyleBible({
+                            ...styleBible,
+                            lightingPreset: e.target.value as DirectionalLightingPreset,
+                          })
+                        }
+                        className="w-full h-8 px-2 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] text-slate-100 cursor-pointer"
+                      >
+                        {(Object.keys(DIRECTIONAL_LIGHTING_PRESETS) as DirectionalLightingPreset[]).map(
+                          (key) => (
+                            <option key={key} value={key}>
+                              {DIRECTIONAL_LIGHTING_PRESETS[key].label}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="sb-fov" className="block text-[10px] text-slate-400 mb-1">
+                        Lens Optics FOV
+                      </label>
+                      <select
+                        id="sb-fov"
+                        data-testid="style-bible-fov-select"
+                        value={String(styleBible.lensFovDeg)}
+                        onChange={(e) =>
+                          persistStyleBible({
+                            ...styleBible,
+                            lensFovDeg: Number(e.target.value) as LensFovPreset,
+                          })
+                        }
+                        className="w-full h-8 px-2 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] text-slate-100 cursor-pointer"
+                      >
+                        {([84, 47, 29] as LensFovPreset[]).map((deg) => (
+                          <option key={deg} value={deg}>
+                            {LENS_FOV_PRESETS[deg].label} ({LENS_FOV_PRESETS[deg].mmEquivalent})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="sb-shutter" className="block text-[10px] text-slate-400 mb-1">
+                        Shutter Blur / Silence Drop
+                      </label>
+                      <div className="flex gap-1.5">
+                        <select
+                          id="sb-shutter"
+                          value={String(styleBible.shutterAngleDeg)}
+                          onChange={(e) =>
+                            persistStyleBible({
+                              ...styleBible,
+                              shutterAngleDeg: Number(e.target.value) as ShutterAnglePreset,
+                            })
+                          }
+                          className="flex-1 h-8 px-1.5 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] font-mono text-slate-100 cursor-pointer"
+                        >
+                          <option value="180">180°</option>
+                          <option value="240">240°</option>
+                          <option value="0">Off</option>
+                        </select>
+                        <input
+                          type="number"
+                          min={0}
+                          max={600}
+                          step={20}
+                          aria-label="Silence drop milliseconds before reveal"
+                          value={styleBible.silenceDropMs}
+                          onChange={(e) =>
+                            persistStyleBible({
+                              ...styleBible,
+                              silenceDropMs: Math.max(0, Math.min(600, Number(e.target.value) || 0)),
+                            })
+                          }
+                          className="w-16 h-8 px-1.5 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] font-mono text-slate-100"
+                          title="Silence drop (ms) before key reveals"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="sb-fps" className="block text-[10px] text-slate-400 mb-1">
+                        Camera / Stepped Asset FPS
+                      </label>
+                      <select
+                        id="sb-fps"
+                        value={`${styleBible.cameraFps}/${styleBible.assetStepFps}`}
+                        onChange={(e) => {
+                          const [cam, step] = e.target.value.split('/').map(Number);
+                          persistStyleBible({
+                            ...styleBible,
+                            cameraFps: cam === 30 ? 30 : 60,
+                            assetStepFps: step === 12 ? 12 : step === 30 ? 30 : 24,
+                          });
+                        }}
+                        className="w-full h-8 px-2 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] font-mono text-slate-100 cursor-pointer"
+                      >
+                        <option value="60/24">60fps cam / 24fps asset</option>
+                        <option value="60/12">60fps cam / 12fps stepped</option>
+                        <option value="30/24">30fps cam / 24fps asset</option>
+                        <option value="30/30">30fps cam / 30fps sync</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* M+ / M- Learned Memory Rules */}
+                  <div className="space-y-1.5 pt-2 border-t border-[#1A2232]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Learned Memory (M+ Keep / M- Avoid)
+                      </span>
+                      {styleBibleSavedNotice && (
+                        <span className="text-[10px] text-emerald-400">{styleBibleSavedNotice}</span>
+                      )}
+                    </div>
+                    <form onSubmit={handleAddStyleRule} className="flex gap-1.5">
+                      <select
+                        aria-label="Rule polarity"
+                        data-testid="style-rule-polarity"
+                        value={newRulePolarity}
+                        onChange={(e) => setNewRulePolarity(e.target.value as 'M+' | 'M-')}
+                        className="h-8 px-2 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] font-mono font-bold text-slate-100 cursor-pointer"
+                      >
+                        <option value="M+">M+</option>
+                        <option value="M-">M-</option>
+                      </select>
+                      <input
+                        type="text"
+                        data-testid="style-rule-input"
+                        value={newRuleText}
+                        onChange={(e) => setNewRuleText(e.target.value)}
+                        placeholder="Save a director or critic fix into workspace memory..."
+                        className="flex-1 h-8 px-2.5 rounded-lg bg-[#0D111A] border border-[#243047] text-[11px] text-slate-100 placeholder:text-slate-500"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="style-rule-add-btn"
+                        className="h-8 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Save
+                      </button>
+                    </form>
+                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                      {styleBible.learnedRules.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#0D111A] border border-[#1B2436] text-[11px]"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`px-1 py-0.5 rounded font-mono text-[9px] font-bold shrink-0 ${
+                                item.polarity === 'M+'
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-rose-500/20 text-rose-300'
+                              }`}
+                            >
+                              {item.polarity}
+                            </span>
+                            <span className="text-slate-300 truncate">{item.rule}</span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Remove rule"
+                            onClick={() => handleRemoveStyleRule(item.id)}
+                            className="text-slate-500 hover:text-rose-300 p-0.5 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* RIGHT COLUMN: AI Creative Co-Director & Clickable Story Angles */}
           <div className="lg:col-span-7 rounded-2xl bg-[#0D111A] border border-[#1E2738] p-4 sm:p-5 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-sky-400" />
                 <h2 className="text-sm font-semibold text-slate-100">
                   AI Creative Co-Director
                 </h2>
               </div>
-              <button
-                type="button"
-                disabled={isPitching}
-                onClick={() => void handlePitchFreshAngles()}
-                className="h-9 px-3 rounded-lg bg-[#151D2B] hover:bg-[#1E293D] disabled:opacity-50 border border-[#28354D] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {isPitching ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
-                )}
-                Pitch 4 Fresh Angles
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="preflight-interview-toggle"
+                  aria-pressed={showPreFlight}
+                  onClick={() => setShowPreFlight((prev) => !prev)}
+                  className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showPreFlight || preFlightLocked
+                      ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200'
+                      : 'bg-[#151D2B] hover:bg-[#1E293D] border-[#28354D] text-slate-200'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-emerald-400" />
+                  {preFlightLocked ? 'Beat Table Locked' : 'Pre-Flight Interview'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isPitching}
+                  onClick={() => void handlePitchFreshAngles()}
+                  className="h-9 px-3 rounded-lg bg-[#151D2B] hover:bg-[#1E293D] disabled:opacity-50 border border-[#28354D] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isPitching ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  Pitch 4 Fresh Angles
+                </button>
+              </div>
             </div>
+
+            {/* 4-Question Pre-Flight Interview (Locks Beat Table Before Full Generation) */}
+            {showPreFlight && (
+              <div
+                data-testid="preflight-interview-panel"
+                className="rounded-xl bg-[#080B12] border border-emerald-500/35 p-3.5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-emerald-200">
+                      4-Question Pre-Flight Interview
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Lock your hook, mood, focal moment, and narrator pace into a verified beat table before compiling.
+                    </p>
+                  </div>
+                  {preFlightLocked && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300">
+                      <Check className="w-3 h-3" />
+                      Locked
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div>
+                    <label htmlFor="pf-hook" className="block text-[10px] text-slate-400 mb-1">
+                      1. Opening Hook Angle
+                    </label>
+                    <input
+                      id="pf-hook"
+                      data-testid="preflight-hook-input"
+                      type="text"
+                      value={preFlightAnswers.hookAngle}
+                      onChange={(e) => {
+                        setPreFlightLocked(false);
+                        setPreFlightAnswers((p) => ({ ...p, hookAngle: e.target.value }));
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0D111A] border border-[#243047] text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pf-mood" className="block text-[10px] text-slate-400 mb-1">
+                      2. Target Mood / Style Preset
+                    </label>
+                    <select
+                      id="pf-mood"
+                      data-testid="preflight-mood-select"
+                      value={preFlightAnswers.targetMood}
+                      onChange={(e) => {
+                        setPreFlightLocked(false);
+                        setPreFlightAnswers((p) => ({
+                          ...p,
+                          targetMood: e.target.value as VisualDirectionMode,
+                        }));
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0D111A] border border-[#243047] text-xs text-slate-100 cursor-pointer"
+                    >
+                      {(Object.keys(VISUAL_DIRECTION_CONFIG) as VisualDirectionMode[]).map((k) => (
+                        <option key={k} value={k}>
+                          {VISUAL_DIRECTION_CONFIG[k].label} ({VISUAL_DIRECTION_CONFIG[k].inspiration})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="pf-focal" className="block text-[10px] text-slate-400 mb-1">
+                      3. Focal Product Moment
+                    </label>
+                    <select
+                      id="pf-focal"
+                      data-testid="preflight-focal-select"
+                      value={preFlightAnswers.focalProductMoment}
+                      onChange={(e) => {
+                        setPreFlightLocked(false);
+                        setPreFlightAnswers((p) => ({ ...p, focalProductMoment: e.target.value }));
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0D111A] border border-[#243047] text-xs text-slate-100 cursor-pointer"
+                    >
+                      {workspace.connectedFeaturesList.map((feat) => (
+                        <option key={feat.id} value={feat.title}>
+                          {feat.title}
+                        </option>
+                      ))}
+                      {workspace.connectedFeaturesList.length === 0 && (
+                        <option value={`${workspace.productName} live workflow`}>
+                          {workspace.productName} live workflow
+                        </option>
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="pf-pace" className="block text-[10px] text-slate-400 mb-1">
+                      4. Narrator Pace
+                    </label>
+                    <select
+                      id="pf-pace"
+                      data-testid="preflight-pace-select"
+                      value={preFlightAnswers.narratorPace}
+                      onChange={(e) => {
+                        setPreFlightLocked(false);
+                        setPreFlightAnswers((p) => ({
+                          ...p,
+                          narratorPace: e.target.value as PreFlightInterviewAnswers['narratorPace'],
+                        }));
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0D111A] border border-[#243047] text-xs text-slate-100 cursor-pointer"
+                    >
+                      <option value="measured_warm">Measured & Warm (2.5s beats)</option>
+                      <option value="crisp_modern">Crisp Modern (2.1s beats)</option>
+                      <option value="rapid_kinetic">Rapid Kinetic (1.8s beats)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-400">
+                    {activeBlueprint && preFlightLocked
+                      ? `${activeBlueprint.scenes.length} beats locked · ready for full production`
+                      : 'Locking generates a deterministic 4-act beat table before rendering.'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="preflight-lock-btn"
+                    onClick={handleLockPreFlightBeatTable}
+                    className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {preFlightLocked ? 'Re-Lock Beat Table' : 'Lock Beat Table'}
+                  </button>
+                </div>
+
+                {preFlightLocked && activeBlueprint && (
+                  <div
+                    data-testid="preflight-locked-table"
+                    className="rounded-lg bg-[#0D111A] border border-[#1E2738] divide-y divide-[#1A2232] text-[11px]"
+                  >
+                    {activeBlueprint.scenes.map((sc) => (
+                      <div key={sc.sceneNumber} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="font-mono text-emerald-400 uppercase shrink-0">
+                          B{sc.sceneNumber} · {sc.beatRole}
+                        </span>
+                        <span className="text-slate-200 truncate flex-1">{sc.headline}</span>
+                        <span className="font-mono text-slate-400 shrink-0">{sc.durationSec}s</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {pitchError && (
               <div className="px-3 py-2 rounded-lg bg-red-950/40 border border-red-500/35 text-xs text-red-200">

@@ -1,18 +1,32 @@
 import type {
+  AspectRatioPreset,
+  BrandProfile,
+  CameraVerb,
+  DirectionalLightingPreset,
   DirectorScene,
   KineticRevealStyle,
   ShaderPreset,
+  StyleBible,
   TransitionType,
   UiSimulationType,
 } from '../types/trailer';
 import { clamp } from './physics';
 import { recalculateSceneStartBeats, sanitizeKineticCopy } from './timeline';
+import {
+  appendStyleBibleRule,
+  CAMERA_VERB_SPECS,
+  isValidCameraVerb,
+  isValidDirectionalLightingPreset,
+} from './visualDirection';
+import { runGeometryAndCausalityGate, type GeometryAuditReport } from './geometryGate';
 
 export interface SparseScenePatch {
   sceneIndex: number;
   durationSec?: number;
   transitionIn?: string;
   shaderPreset?: string;
+  cameraVerb?: string;
+  lightingPreset?: string;
   headline?: string;
   sublabel?: string;
   kineticStyle?: string;
@@ -97,6 +111,15 @@ export function applySparsePatchesToScenes(
 
     if (patch.shaderPreset && VALID_SHADERS.includes(patch.shaderPreset as ShaderPreset)) {
       target.shaderPreset = patch.shaderPreset as ShaderPreset;
+    }
+
+    if (patch.cameraVerb && isValidCameraVerb(patch.cameraVerb)) {
+      target.cameraVerb = patch.cameraVerb as CameraVerb;
+      target.cameraRig = { ...CAMERA_VERB_SPECS[target.cameraVerb].rig };
+    }
+
+    if (patch.lightingPreset && isValidDirectionalLightingPreset(patch.lightingPreset)) {
+      target.lightingPreset = patch.lightingPreset as DirectionalLightingPreset;
     }
 
     if (typeof patch.headline === 'string' && patch.headline.trim()) {
@@ -268,4 +291,156 @@ export function buildDeterministicFastPatches(
   }
 
   return null;
+}
+
+export interface VlmCritiquePassResponse {
+  approved: boolean;
+  score?: number;
+  summary: string;
+  patches: SparseScenePatch[];
+  suggestedRule?: { polarity: 'M+' | 'M-'; rule: string };
+}
+
+export interface BestOfNCritiqueResult {
+  bestScenes: DirectorScene[];
+  bestBrand: BrandProfile;
+  bestScore: number;
+  passesRun: number;
+  geometryPassed: boolean;
+  geometryReport: GeometryAuditReport;
+  summary: string;
+  suggestedRules: Array<{ polarity: 'M+' | 'M-'; rule: string }>;
+}
+
+/**
+ * Deterministic Best-of-N Critique Pipeline:
+ * 1. Always runs $0 deterministic `runGeometryAndCausalityGate` first (overlap, 9:16 safe zones, WCAG 4.5:1 contrast, temporal order).
+ * 2. If geometry checks pass, runs up to `maxPasses` (capped at 2) VLM 4x4 contact-sheet critique passes,
+ *    applying sparse JSON patch deltas and keeping the highest-scoring Best-of-N revision.
+ */
+export async function runBestOfNVlmCritique(options: {
+  scenes: DirectorScene[];
+  brand: BrandProfile;
+  aspectRatio: AspectRatioPreset;
+  bpm: number;
+  maxPasses?: number;
+  renderContactSheet: (scenes: DirectorScene[], brand: BrandProfile) => Promise<string>;
+  evaluateContactSheet: (
+    contactSheetJpegDataUrl: string,
+    scenes: DirectorScene[],
+    passNumber: number
+  ) => Promise<VlmCritiquePassResponse>;
+}): Promise<BestOfNCritiqueResult> {
+  const maxPasses = clamp(Math.round(options.maxPasses ?? 2), 1, 2);
+  const initialGate = runGeometryAndCausalityGate(
+    options.scenes,
+    options.brand,
+    options.aspectRatio,
+    options.bpm
+  );
+
+  let bestScenes = initialGate.scenes;
+  let bestBrand = initialGate.adjustedBrand;
+  let bestScore = initialGate.score;
+  let bestVlmScore = -1;
+  let bestGate = initialGate;
+  let latestSummary = initialGate.summary;
+  const suggestedRules: Array<{ polarity: 'M+' | 'M-'; rule: string }> = [];
+
+  if (!initialGate.passed) {
+    return {
+      bestScenes,
+      bestBrand,
+      bestScore,
+      passesRun: 0,
+      geometryPassed: false,
+      geometryReport: initialGate,
+      summary: `Geometry Gate blocked VLM pass: ${initialGate.summary}`,
+      suggestedRules,
+    };
+  }
+
+  let currentScenes = initialGate.scenes;
+  let currentBrand = initialGate.adjustedBrand;
+  let passesRun = 0;
+
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    passesRun = pass;
+    const sheetDataUrl = await options.renderContactSheet(currentScenes, currentBrand);
+    const critique = await options.evaluateContactSheet(sheetDataUrl, currentScenes, pass);
+    if (critique.suggestedRule?.rule?.trim()) {
+      suggestedRules.push(critique.suggestedRule);
+    }
+
+    const criticScore =
+      typeof critique.score === 'number' && Number.isFinite(critique.score)
+        ? clamp(Math.round(critique.score), 0, 100)
+        : critique.approved
+          ? 94
+          : 78;
+
+    const hasPatches = Array.isArray(critique.patches) && critique.patches.length > 0;
+
+    if (critique.approved || !hasPatches) {
+      if (criticScore >= bestVlmScore) {
+        bestVlmScore = criticScore;
+        bestScore = criticScore;
+        bestScenes = currentScenes;
+        bestBrand = currentBrand;
+        latestSummary = critique.summary || latestSummary;
+      }
+      break;
+    }
+
+    const patched = applySparsePatchesToScenes(
+      currentScenes,
+      critique.patches,
+      options.bpm,
+      currentBrand.screenshots.length
+    );
+    const reGate = runGeometryAndCausalityGate(
+      patched,
+      currentBrand,
+      options.aspectRatio,
+      options.bpm
+    );
+
+    if (reGate.passed) {
+      currentScenes = reGate.scenes;
+      currentBrand = reGate.adjustedBrand;
+      if (criticScore > bestVlmScore) {
+        bestVlmScore = criticScore;
+        bestScore = criticScore;
+        bestScenes = reGate.scenes;
+        bestBrand = reGate.adjustedBrand;
+        bestGate = reGate;
+        latestSummary = `${critique.summary} (Pass ${pass}/${maxPasses} · Best-of-N score ${bestScore}/100)`;
+      }
+    } else if (criticScore > bestVlmScore) {
+      bestVlmScore = criticScore;
+      bestScore = criticScore;
+      bestScenes = currentScenes;
+      bestBrand = currentBrand;
+      latestSummary = critique.summary || latestSummary;
+    }
+  }
+
+  return {
+    bestScenes,
+    bestBrand,
+    bestScore,
+    passesRun,
+    geometryPassed: true,
+    geometryReport: bestGate,
+    summary: latestSummary,
+    suggestedRules,
+  };
+}
+
+export function saveFixToStyleBible(
+  styleBible: StyleBible | undefined,
+  polarity: 'M+' | 'M-',
+  fixRule: string
+): StyleBible {
+  return appendStyleBibleRule(styleBible, polarity, fixRule);
 }

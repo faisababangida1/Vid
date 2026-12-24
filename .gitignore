@@ -4,5 +4,14 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
+*.pem
+*.key
+*.p12
+*.pfx
+.env
+.env.*
 !.env.example
+data/*.json
+!data/*.example.json
+data/brand-assets/*
+!data/brand-assets/.gitkeep

@@ -1,0 +1,74 @@
+{
+  "activeWorkspaceId": "demo-workspace",
+  "workspaces": [
+    {
+      "id": "demo-workspace",
+      "companyName": "Acme Cloud Labs",
+      "productName": "Acme Flow",
+      "spokenPronunciation": "Acme Flow",
+      "domain": "demo-studio.example.com",
+      "url": "https://demo-studio.example.com",
+      "tagline": "Modern operations workspace built for fast-moving teams.",
+      "primaryHex": "#2563EB",
+      "secondaryHex": "#0F172A",
+      "accentHex": "#38BDF8",
+      "backgroundHex": "#080E1A",
+      "fontVibe": "geometric_sans",
+      "audienceProfile": "Small business founders, operations managers, and customer service leads",
+      "visualCastingAndSetting": "Authentic sunlit studio office, real team members collaborating at wooden desks, natural warm daylight, handheld 35mm documentary lens, zero on-screen text.",
+      "corePainPoints": [
+        "Scattered spreadsheets and missed client follow-ups across chat apps",
+        "Hours lost every week chasing invoice confirmations manually",
+        "Team handoffs breaking down whenever someone is out of office"
+      ],
+      "connectedFeaturesList": [
+        {
+          "id": "feat-1",
+          "tag": "instant_updates",
+          "title": "Instant Client Updates",
+          "summary": "Send verified delivery and appointment updates in one tap."
+        },
+        {
+          "id": "feat-2",
+          "tag": "auto_billing",
+          "title": "Automated Invoicing",
+          "summary": "Reconcile incoming payments automatically with live receipts."
+        },
+        {
+          "id": "feat-3",
+          "tag": "team_handoff",
+          "title": "Connected Team Timeline",
+          "summary": "Keep every client thread, note, and deadline in one shared view."
+        }
+      ],
+      "realBenefits": [
+        "Cut weekly admin time in half",
+        "Zero missed follow-ups or duplicate spreadsheets",
+        "Calm visibility across every client account from one phone"
+      ],
+      "forbiddenClaims": [
+        "guaranteed 10x revenue",
+        "zero effort automation"
+      ],
+      "logoUrl": "",
+      "taggedUIScreenshots": [],
+      "defaultCTAs": {
+        "organicCommentCta": "Comment \"FLOW\" below for our 1-page operations checklist.",
+        "commentKeyword": "FLOW",
+        "directProductCta": "Start your free workspace at demo-studio.example.com"
+      },
+      "styleBible": {
+        "cutPacingRule": "1.5s–2.5s micro-cuts · 10-frame median moves · 1.06→1.0 oversize landings",
+        "transitionBudget": "95% hard_beat_cut · max 2 match_scale · max 1 whip_pan",
+        "silenceDropMs": 180,
+        "lightingPreset": "studio_softbox_left",
+        "lensFovDeg": 47,
+        "cameraFps": 60,
+        "assetStepFps": 24,
+        "shutterAngleDeg": 180,
+        "learnedRules": []
+      },
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}

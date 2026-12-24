@@ -1,0 +1,16 @@
+{
+  "url": "https://demo-studio.example.com",
+  "publicDomain": "demo-studio.example.com",
+  "companyName": "Acme Cloud Labs",
+  "productName": "Acme Flow",
+  "spokenPronunciation": "Acme Flow",
+  "tagline": "Modern operations workspace built for fast-moving teams.",
+  "primaryHex": "#2563EB",
+  "secondaryHex": "#0F172A",
+  "accentHex": "#38BDF8",
+  "backgroundHex": "#080E1A",
+  "fontVibe": "geometric_sans",
+  "logoUrl": "",
+  "deepContext": "Acme Flow unifies scheduling, client billing, and instant status updates in one calm mobile-first workspace.",
+  "screenshots": []
+}

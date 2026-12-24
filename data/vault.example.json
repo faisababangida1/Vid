@@ -1,0 +1,213 @@
+{
+  "activeCompanyId": "co-nguru-edtech",
+  "activeSubBrandId": "sb-nguru-schools",
+  "activeProductId": "prod-nguru-os",
+  "companies": [
+    {
+      "id": "co-nguru-edtech",
+      "name": "NGURU EDTECH LTD",
+      "industry": "Education Technology",
+      "defaultRegion": "West Africa / Global English",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "co-acme-cloud",
+      "name": "Acme Cloud Systems",
+      "industry": "B2B SaaS Infrastructure",
+      "defaultRegion": "Global English",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "subBrands": [
+    {
+      "id": "sb-nguru-schools",
+      "companyId": "co-nguru-edtech",
+      "name": "Nguru Schools",
+      "voiceTone": "Warm, empathetic, grounded operational authority",
+      "primaryHex": "#10B981",
+      "secondaryHex": "#0B3061",
+      "accentHex": "#38BDF8",
+      "backgroundHex": "#0A1128",
+      "fontVibe": "geometric_sans",
+      "logoUrl": ""
+    },
+    {
+      "id": "sb-acme-velocity",
+      "companyId": "co-acme-cloud",
+      "name": "Acme Velocity",
+      "voiceTone": "Crisp, modern, technical engineering clarity",
+      "primaryHex": "#3B82F6",
+      "secondaryHex": "#1E293B",
+      "accentHex": "#F59E0B",
+      "backgroundHex": "#090D16",
+      "fontVibe": "technical_mono",
+      "logoUrl": ""
+    }
+  ],
+  "products": [
+    {
+      "id": "prod-nguru-os",
+      "companyId": "co-nguru-edtech",
+      "subBrandId": "sb-nguru-schools",
+      "workspaceId": "ws-nguru-edtech",
+      "name": "Nguru OS",
+      "spokenPronunciation": "En-goo-roo",
+      "domain": "nguru.org",
+      "url": "https://nguru.org",
+      "tagline": "School fee clearance, exam digitization, and instant parent WhatsApp receipts.",
+      "audienceProfile": "Private nursery, primary, and secondary school proprietors, bursars, and principals in Nigeria & West Africa",
+      "visualCastingAndSetting": "Authentic Nigerian / West African private school classrooms, bursars, parents, and modern school offices in natural daylight",
+      "corePainPoints": [
+        "Paper fee circulars crumpled in backpacks never reach parents",
+        "Manual bank transfer screenshot reconciliation delays fee clearance",
+        "Teachers spend late nights typing handwritten exam papers"
+      ],
+      "connectedFeaturesList": [
+        {
+          "id": "feat-fees",
+          "tag": "fee_ledger",
+          "title": "Automated Fee Ledger & Reminders",
+          "summary": "Tracks every pupil balance live and sends calm parent WhatsApp reminders."
+        },
+        {
+          "id": "feat-whatsapp",
+          "tag": "whatsapp_receipts",
+          "title": "Instant Parent WhatsApp Receipts",
+          "summary": "Sends verified digital receipts directly to parents the moment fees clear."
+        },
+        {
+          "id": "feat-exams",
+          "tag": "exam_digitizer",
+          "title": "Handwritten Exam Digitizer",
+          "summary": "Turns teachers' handwritten questions into clean print-ready exam papers in seconds."
+        }
+      ],
+      "realBenefits": [
+        "Faster termly fee collection with zero awkward parent disputes",
+        "Hours saved weekly for bursars and teachers",
+        "Higher parent trust through instant verified WhatsApp records"
+      ],
+      "forbiddenClaims": [
+        "biometric attendance",
+        "government exam grading",
+        "AI student surveillance"
+      ],
+      "assets": [],
+      "defaultCTAs": {
+        "organicCommentCta": "Comment \"SYSTEM\" for our 1-page school operations checklist.",
+        "commentKeyword": "SYSTEM",
+        "directProductCta": "Start your 1-month free trial at nguru.org"
+      },
+      "styleBible": {
+        "cutPacingRule": "1.5s–2.5s micro-cuts · 10-frame median moves · 1.06→1.0 oversize landings",
+        "transitionBudget": "95% hard_beat_cut · max 2 match_scale · max 1 whip_pan",
+        "silenceDropMs": 180,
+        "lightingPreset": "studio_softbox_left",
+        "lensFovDeg": 47,
+        "cameraFps": 60,
+        "assetStepFps": 24,
+        "shutterAngleDeg": 180,
+        "learnedRules": [
+          {
+            "id": "rule-nguru-1",
+            "polarity": "M+",
+            "rule": "Open Scene 1 on real moving West African classroom/parent footage inside 0–3s with crisp 9:16 safe-zone captions.",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": "rule-nguru-2",
+            "polarity": "M-",
+            "rule": "Never show corporate buzzword templates or ungrounded generic dashboard screenshots.",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      },
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "prod-acme-deploy",
+      "companyId": "co-acme-cloud",
+      "subBrandId": "sb-acme-velocity",
+      "workspaceId": "ws-acme-deploy",
+      "name": "Acme Deploy",
+      "spokenPronunciation": "Acme Deploy",
+      "domain": "acmecloud.example",
+      "url": "https://acmecloud.example",
+      "tagline": "Zero-downtime preview environments and automated edge rollbacks for SaaS teams.",
+      "audienceProfile": "Founders, CTOs, and DevOps leads scaling modern cloud web apps",
+      "visualCastingAndSetting": "Clean minimalist engineering studio desks, crisp monitors, natural overcast daylight",
+      "corePainPoints": [
+        "Broken staging deployments stalling Friday releases",
+        "Slow manual rollbacks during customer traffic spikes"
+      ],
+      "connectedFeaturesList": [
+        {
+          "id": "feat-preview",
+          "tag": "preview_envs",
+          "title": "Instant PR Preview URLs",
+          "summary": "Every pull request gets an isolated edge preview in under 15 seconds."
+        },
+        {
+          "id": "feat-rollback",
+          "tag": "edge_rollback",
+          "title": "One-Click Atomic Rollbacks",
+          "summary": "Revert unhealthy production traffic globally in under 300ms."
+        }
+      ],
+      "realBenefits": [
+        "Ship 3x faster without staging queues",
+        "Eliminate midnight rollback war rooms"
+      ],
+      "forbiddenClaims": [
+        "100% bug-free code"
+      ],
+      "assets": [],
+      "defaultCTAs": {
+        "organicCommentCta": "Comment \"DEPLOY\" for our zero-downtime release checklist.",
+        "commentKeyword": "DEPLOY",
+        "directProductCta": "Try Acme Deploy free at acmecloud.example"
+      },
+      "styleBible": {
+        "cutPacingRule": "1.6s–2.2s punchy cuts · 10-frame spring moves · 1.06→1.0 oversize landings",
+        "transitionBudget": "95% hard_beat_cut · max 2 match_scale · max 1 whip_pan",
+        "silenceDropMs": 140,
+        "lightingPreset": "top_editorial_key",
+        "lensFovDeg": 47,
+        "cameraFps": 60,
+        "assetStepFps": 24,
+        "shutterAngleDeg": 180,
+        "learnedRules": [
+          {
+            "id": "rule-acme-1",
+            "polarity": "M+",
+            "rule": "Use crisp dark-tech 3D UI cards with high-contrast terminal metrics for release workflows.",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          }
+        ]
+      },
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "tasteMemory": [
+    {
+      "id": "mem-nguru-pos-1",
+      "companyId": "co-nguru-edtech",
+      "subBrandId": "sb-nguru-schools",
+      "productId": "prod-nguru-os",
+      "polarity": "M+",
+      "lesson": "Keep Scene 1 grounded in an authentic 8:15 AM school morning moment with real people before revealing the fee ledger UI.",
+      "source": "seed",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "mem-acme-pos-1",
+      "companyId": "co-acme-cloud",
+      "subBrandId": "sb-acme-velocity",
+      "productId": "prod-acme-deploy",
+      "polarity": "M+",
+      "lesson": "Lead with crisp code_motion rollback metrics and keep kinetic headlines under 6 words.",
+      "source": "seed",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}

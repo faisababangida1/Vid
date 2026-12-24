@@ -10,9 +10,12 @@ import {
   VolumeX,
   Film,
   ShieldCheck,
+  Orbit,
+  Aperture,
 } from 'lucide-react';
 import {
   VISUAL_DIRECTION_CONFIG,
+  type ShutterAnglePreset,
   type TrailerProject,
 } from '../types/trailer';
 import {
@@ -50,6 +53,7 @@ interface MotionStageProps {
   onApplyDirectorPrompt: (prompt: string) => Promise<void>;
   isApplyingPatch: boolean;
   lastPatchSummary: string | null;
+  hideInlineDirectorBar?: boolean;
 }
 
 export const MotionStage: React.FC<MotionStageProps> = ({
@@ -74,6 +78,7 @@ export const MotionStage: React.FC<MotionStageProps> = ({
   onApplyDirectorPrompt,
   isApplyingPatch,
   lastPatchSummary,
+  hideInlineDirectorBar = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const projectRef = useRef(project);
@@ -89,7 +94,36 @@ export const MotionStage: React.FC<MotionStageProps> = ({
   currentFrameRef.current = currentFrame;
 
   const [recoveryEpoch, setRecoveryEpoch] = useState(0);
+  const [isFreeOrbit, setIsFreeOrbit] = useState(false);
+  const [shutterAngle, setShutterAngle] = useState<ShutterAnglePreset>(
+    project.format.shutterAngleDeg ?? project.styleBible?.shutterAngleDeg ?? 180
+  );
   const preferWebGlFallbackRef = useRef(false);
+
+  const handleToggleFreeOrbit = () => {
+    if (isExportSuspended) return;
+    const next = !isFreeOrbit;
+    if (next && isPlaying) {
+      onStopPlay();
+    }
+    setIsFreeOrbit(next);
+    stageEngineRef.current?.setFreeOrbitEnabled(next);
+  };
+
+  const handleCycleShutterAngle = () => {
+    const order: ShutterAnglePreset[] = [180, 240, 0];
+    const next = order[(order.indexOf(shutterAngle) + 1) % order.length];
+    setShutterAngle(next);
+    stageEngineRef.current?.setShutterAngle(next);
+  };
+
+  // Exit Free Orbit automatically whenever export starts or playback resumes
+  useEffect(() => {
+    if ((isPlaying || isExportSuspended) && isFreeOrbit) {
+      setIsFreeOrbit(false);
+      stageEngineRef.current?.setFreeOrbitEnabled(false);
+    }
+  }, [isPlaying, isExportSuspended, isFreeOrbit, stageEngineRef]);
 
   // Mount Three.js WebGPU / TSL Motion Stage once per canvas lifecycle.
   // Single-Context Export Guard: completely disposes & releases GPU textures while `isExportSuspended` is true,
@@ -327,14 +361,18 @@ export const MotionStage: React.FC<MotionStageProps> = ({
       data-state={isExportSuspended ? 'export-suspended' : isPlaying ? 'playing' : 'paused'}
       data-visual-direction={project.visualDirection}
       data-preview-suspended={isExportSuspended ? 'true' : 'false'}
-      className="flex-1 min-w-0 bg-[#07080C] flex flex-col justify-between overflow-hidden"
+      className="flex-1 min-w-0 bg-[#0D1113] flex flex-col justify-between overflow-hidden"
     >
       {/* Top quiet unboxed metadata bar */}
-      <div className="px-4 sm:px-5 py-2 border-b border-[#181E2A] flex items-center justify-between gap-3 text-xs text-slate-400">
+      <div className="px-4 sm:px-5 py-2 border-b border-[#BFC9C1]/10 flex items-center justify-between gap-3 text-xs text-[#6E7E7B]">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 truncate">
-          <span className="text-slate-200 font-medium truncate">{project.brand.productName}</span>
-          <span aria-hidden="true">·</span>
-          <span className="text-slate-300 shrink-0">{directionLabel}</span>
+          <span className="hidden sm:inline text-[#E6EDE8] font-medium truncate">
+            {project.brand.productName}
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline">
+            ·
+          </span>
+          <span className="text-[#BFC9C1] shrink-0">{directionLabel}</span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0">
             Scene {String(resolved.sceneIndex + 1).padStart(2, '0')}/{project.scenes.length}
@@ -374,13 +412,13 @@ export const MotionStage: React.FC<MotionStageProps> = ({
           {mobileSafeMode && (
             <span
               data-testid="mobile-safe-mode-badge"
-              className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-medium text-emerald-300"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#182023] border border-[#BFC9C1]/15 text-[10px] font-medium text-[#BFC9C1]"
             >
-              <ShieldCheck className="w-3 h-3" />
-              Mobile Safe Mode: Active
+              <ShieldCheck className="w-3 h-3 text-[#FF9E6D]" />
+              Mobile Safe Mode
             </span>
           )}
-          <div className="font-mono tabular-nums text-[11px] sm:text-xs text-slate-400 shrink-0">
+          <div className="font-mono tabular-nums text-[11px] sm:text-xs text-[#6E7E7B] shrink-0">
             {previewDims.width}×{previewDims.height} preview · {totalDurationSec.toFixed(1)}s
           </div>
         </div>
@@ -402,20 +440,30 @@ export const MotionStage: React.FC<MotionStageProps> = ({
               </p>
             </div>
           ) : (
-            <canvas
-              key={recoveryEpoch}
-              ref={canvasRef}
-              data-testid="motion-stage-canvas"
-              width={previewDims.width}
-              height={previewDims.height}
-              className="w-full h-full object-contain block"
-            />
+            <>
+              <canvas
+                key={recoveryEpoch}
+                ref={canvasRef}
+                data-testid="motion-stage-canvas"
+                width={previewDims.width}
+                height={previewDims.height}
+                className={`w-full h-full object-contain block ${isFreeOrbit ? 'cursor-grab active:cursor-grabbing' : ''}`}
+              />
+              {isFreeOrbit && (
+                <div
+                  data-testid="free-orbit-banner"
+                  className="absolute top-2.5 left-1/2 -translate-x-1/2 max-w-[92%] px-2.5 py-1 rounded-md bg-[#0A0F1A]/90 border border-sky-400/45 text-[10px] font-mono text-sky-200 text-center leading-snug pointer-events-none shadow-lg"
+                >
+                  Free Orbit · Drag to inspect 3D stage
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
 
       {/* Studio NLE Transport Controls */}
-      <div className="px-4 sm:px-5 py-2 border-t border-[#181E2A] bg-[#0E121A] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-2 border-t border-[#BFC9C1]/10 bg-[#182023] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -425,7 +473,7 @@ export const MotionStage: React.FC<MotionStageProps> = ({
               if (isPlaying) onStopPlay();
               onFrameChange(0);
             }}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#BFC9C1] hover:text-[#E6EDE8] hover:bg-[#1E282C] disabled:opacity-40 transition-colors cursor-pointer"
           >
             <SkipBack className="w-4 h-4" />
           </button>
@@ -437,7 +485,7 @@ export const MotionStage: React.FC<MotionStageProps> = ({
               if (isPlaying) onStopPlay();
               onFrameChange(Math.max(0, currentFrame - 1));
             }}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#BFC9C1] hover:text-[#E6EDE8] hover:bg-[#1E282C] disabled:opacity-40 transition-colors cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -446,7 +494,7 @@ export const MotionStage: React.FC<MotionStageProps> = ({
             disabled={isExportSuspended}
             aria-label={isPlaying ? 'Pause trailer preview' : 'Play trailer preview'}
             onClick={onTogglePlay}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3.5 py-1.5 rounded-lg btn-ember disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
             {isPlaying ? 'Pause' : 'Play'}
@@ -459,23 +507,23 @@ export const MotionStage: React.FC<MotionStageProps> = ({
               if (isPlaying) onStopPlay();
               onFrameChange(Math.min(totalFrames - 1, currentFrame + 1));
             }}
-            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#BFC9C1] hover:text-[#E6EDE8] hover:bg-[#1E282C] disabled:opacity-40 transition-colors cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tabular Timecode & Frame Counter */}
-        <div className="font-mono text-xs tabular-nums text-slate-300 flex items-center gap-2">
-          <span className="text-slate-100 font-semibold">
+        <div className="font-mono text-xs tabular-nums text-[#BFC9C1] flex items-center gap-2">
+          <span className="text-[#E6EDE8] font-semibold">
             {formatTimecode(currentFrame, project.format.fps)}
           </span>
-          <span className="text-slate-500">·</span>
+          <span className="text-[#6E7E7B]">·</span>
           <span>
             {resolved.globalTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s
           </span>
-          <span className="text-slate-500 hidden sm:inline">·</span>
-          <span className="hidden sm:inline">
+          <span className="text-[#6E7E7B] hidden sm:inline">·</span>
+          <span className="hidden sm:inline text-[#6E7E7B]">
             Frame {currentFrame + 1}/{totalFrames}
           </span>
         </div>
@@ -483,13 +531,46 @@ export const MotionStage: React.FC<MotionStageProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
+            data-testid="free-orbit-toggle"
+            disabled={isExportSuspended}
+            aria-label={isFreeOrbit ? 'Exit Free Orbit 3D inspection' : 'Enter Free Orbit 3D inspection'}
+            aria-pressed={isFreeOrbit}
+            onClick={handleToggleFreeOrbit}
+            title="Pause and orbit the 3D scene camera to inspect depth layers and lighting"
+            className={`px-2 py-1.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+              isFreeOrbit
+                ? 'bg-[#F4835B]/15 border-[#F4835B]/60 text-[#FFF1DC]'
+                : 'bg-[#111618] border-[#BFC9C1]/12 text-[#BFC9C1] hover:text-[#E6EDE8]'
+            }`}
+          >
+            <Orbit className="w-3.5 h-3.5" />
+            <span>Free Orbit</span>
+          </button>
+          <button
+            type="button"
+            data-testid="shutter-angle-toggle"
+            disabled={isExportSuspended}
+            aria-label="Cycle directional shutter velocity blur angle"
+            onClick={handleCycleShutterAngle}
+            title="Configure shutter angle velocity blur (180° natural cinema / 240° lush / Off)"
+            className={`px-2 py-1.5 rounded-lg text-[11px] font-mono inline-flex items-center gap-1 border transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+              shutterAngle > 0
+                ? 'bg-[#111618] border-[#BFC9C1]/25 text-[#E6EDE8]'
+                : 'bg-[#111618] border-[#BFC9C1]/10 text-[#6E7E7B] hover:text-[#BFC9C1]'
+            }`}
+          >
+            <Aperture className="w-3.5 h-3.5 text-[#FF9E6D]" />
+            <span>{shutterAngle === 0 ? 'Blur Off' : `${shutterAngle}°`}</span>
+          </button>
+          <button
+            type="button"
             aria-label="Toggle playback loop"
             aria-pressed={isLooping}
             onClick={onToggleLoop}
             className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
               isLooping
-                ? 'bg-blue-600/20 text-blue-400'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-[#181D29]'
+                ? 'bg-[#F4835B]/15 text-[#FF9E6D]'
+                : 'text-[#6E7E7B] hover:text-[#E6EDE8] hover:bg-[#1E282C]'
             }`}
           >
             <Repeat className="w-4 h-4" />
@@ -501,8 +582,8 @@ export const MotionStage: React.FC<MotionStageProps> = ({
             onClick={onToggleMute}
             className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
               isMuted
-                ? 'bg-amber-500/20 text-amber-400'
-                : 'text-slate-300 hover:text-white hover:bg-[#181D29]'
+                ? 'bg-[#F4835B]/15 text-[#FF9E6D]'
+                : 'text-[#BFC9C1] hover:text-[#E6EDE8] hover:bg-[#1E282C]'
             }`}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -510,13 +591,15 @@ export const MotionStage: React.FC<MotionStageProps> = ({
         </div>
       </div>
 
-      {/* 1-Line Conversational Director Bar Directly Beneath the Player */}
-      <ConversationalDirectorBar
-        onApplyDirectorPrompt={onApplyDirectorPrompt}
-        isApplyingPatch={isApplyingPatch}
-        lastPatchSummary={lastPatchSummary}
-        hasScreenshots={project.brand.screenshots.length > 0}
-      />
+      {/* 1-Line Conversational Director Bar Directly Beneath the Player (Pro mode only) */}
+      {!hideInlineDirectorBar && (
+        <ConversationalDirectorBar
+          onApplyDirectorPrompt={onApplyDirectorPrompt}
+          isApplyingPatch={isApplyingPatch}
+          lastPatchSummary={lastPatchSummary}
+          hasScreenshots={project.brand.screenshots.length > 0}
+        />
+      )}
     </section>
   );
 };

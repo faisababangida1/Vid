@@ -7,7 +7,6 @@ import {
   Mp4OutputFormat,
   Output,
   Quality,
-  WebMOutputFormat,
   canEncodeAudio,
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
@@ -138,10 +137,7 @@ function createUniqueExportId(): string {
   return `exp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function buildUniqueExportFilename(
-  project: TrailerProject,
-  ext: 'mp4' | 'webm'
-): string {
+function buildUniqueExportFilename(project: TrailerProject): string {
   const brandSlug =
     (project.brand.productName || 'nguru-os')
       .toLowerCase()
@@ -156,7 +152,7 @@ function buildUniqueExportFilename(
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `${brandSlug}-${storySlug}-${stamp}.${ext}`;
+  return `${brandSlug}-${storySlug}-${stamp}.mp4`;
 }
 
 let wasmAacRegistered = false;
@@ -196,14 +192,6 @@ export async function detectRecommendedExportPreset(): Promise<{
   return { preset: isMobile ? 'hd_720p' : 'full_1080p', hasHardwareEncoder: false };
 }
 
-function getRequiredAvcLevelHex(width: number, height: number, fps: number): string {
-  const area = width * height;
-  const mbPerSec = Math.ceil(width / 16) * Math.ceil(height / 16) * fps;
-  if (area <= 921_600 && mbPerSec <= 108_000) return '1f';
-  if (area <= 2_097_152 && mbPerSec <= 245_760) return '28';
-  return '2a';
-}
-
 function computeTargetBitrate(width: number, height: number, fps: number): number {
   const area = width * height;
   const fpsFactor = fps > 35 ? 1.45 : 1.0;
@@ -212,10 +200,84 @@ function computeTargetBitrate(width: number, height: number, fps: number): numbe
   return Math.round(5_600_000 * fpsFactor);
 }
 
+export interface H264ProbeCandidate {
+  codec: string;
+  levelLabel: string;
+  profileLabel: string;
+  fps: 30 | 60;
+  config: VideoEncoderConfig;
+}
+
+/**
+ * Deterministic H.264 MP4 WebCodecs Probe Ladder:
+ * Starts at H.264 Level 4.2 (`avc1.64002a` / `avc1.4d002a`) for 1080x1920 60fps
+ * and steps cleanly down to Level 4.0 (`avc1.4d0028` / `avc1.42e028`) at 30fps
+ * (plus Level 3.1 `avc1.4d001f` / `avc1.42e01f` for <= 720p30) on constrained GPUs.
+ * Never falls back to social-rejected WebM.
+ */
+export function buildH264ProbeLadder(
+  width: number,
+  height: number,
+  requestedFps: 30 | 60,
+  isSoftwareEnv = false
+): H264ProbeCandidate[] {
+  const candidates: H264ProbeCandidate[] = [];
+  const area = width * height;
+
+  const pushTier = (
+    codec: string,
+    levelLabel: string,
+    profileLabel: string,
+    fps: 30 | 60,
+    preferHw: boolean
+  ) => {
+    const config: VideoEncoderConfig = {
+      codec,
+      width,
+      height,
+      framerate: fps,
+      bitrate: computeTargetBitrate(width, height, fps),
+      bitrateMode: 'variable',
+      latencyMode: 'realtime',
+      ...(preferHw ? { hardwareAcceleration: 'prefer-hardware' as const } : {}),
+      alpha: 'discard',
+    };
+    candidates.push({ codec, levelLabel, profileLabel, fps, config });
+  };
+
+  // Tier 1: H.264 Level 4.2 (1080x1920 @ 60fps capable) — High & Main profiles
+  if (requestedFps === 60) {
+    if (!isSoftwareEnv) {
+      pushTier('avc1.64002a', 'L4.2', 'H.264 High HW', 60, true);
+      pushTier('avc1.4d002a', 'L4.2', 'H.264 Main HW', 60, true);
+    }
+    pushTier('avc1.64002a', 'L4.2', 'H.264 High', 60, false);
+    pushTier('avc1.4d002a', 'L4.2', 'H.264 Main', 60, false);
+  }
+
+  // Tier 2: H.264 Level 4.0 (1080x1920 @ 30fps universal social standard)
+  if (!isSoftwareEnv) {
+    pushTier('avc1.640028', 'L4.0', 'H.264 High HW', 30, true);
+    pushTier('avc1.4d0028', 'L4.0', 'H.264 Main HW', 30, true);
+    pushTier('avc1.42e028', 'L4.0', 'H.264 Baseline HW', 30, true);
+  }
+  pushTier('avc1.4d0028', 'L4.0', 'H.264 Main', 30, false);
+  pushTier('avc1.42e028', 'L4.0', 'H.264 Baseline', 30, false);
+  pushTier('avc1.640028', 'L4.0', 'H.264 High', 30, false);
+
+  // Tier 3: H.264 Level 3.1 fallback for <= 720p30 constrained devices
+  if (area <= 921_600) {
+    pushTier('avc1.4d001f', 'L3.1', 'H.264 Main', 30, false);
+    pushTier('avc1.42e01f', 'L3.1', 'H.264 Baseline', 30, false);
+  }
+
+  return candidates;
+}
+
 interface ResolvedVideoPipeline {
-  container: 'mp4' | 'webm';
+  container: 'mp4';
   codec: VideoCodec;
-  encoderConfig: VideoEncoderConfig | null;
+  encoderConfig: VideoEncoderConfig;
   effectiveFps: 30 | 60;
   tierLabel: string;
 }
@@ -230,104 +292,21 @@ async function probeFastVideoPipeline(
     return null;
   }
 
-  const fpsOrder: (30 | 60)[] = requestedFps === 60 ? [60, 30] : [30];
-
-  for (const fps of fpsOrder) {
-    const levelHex = getRequiredAvcLevelHex(width, height, fps);
-    const bitrate = computeTargetBitrate(width, height, fps);
-
-    if (!isSoftwareEnv) {
-      const hwProfiles = [
-        { prefix: 'avc1.6400', label: 'H.264 High HW' },
-        { prefix: 'avc1.4d00', label: 'H.264 Main HW' },
-        { prefix: 'avc1.42e0', label: 'H.264 Baseline HW' },
-      ];
-      for (const prof of hwProfiles) {
-        const cfg: VideoEncoderConfig = {
-          codec: `${prof.prefix}${levelHex}`,
-          width,
-          height,
-          framerate: fps,
-          bitrate,
-          bitrateMode: 'variable',
-          latencyMode: 'realtime',
-          hardwareAcceleration: 'prefer-hardware',
-          alpha: 'discard',
-        };
-        try {
-          const sup = await VideoEncoder.isConfigSupported(cfg);
-          if (sup?.supported) {
-            return {
-              container: 'mp4',
-              codec: 'avc',
-              encoderConfig: cfg,
-              effectiveFps: fps,
-              tierLabel: `${prof.label} · ${height > width ? width : height}p${fps}`,
-            };
-          }
-        } catch {
-          // Try next profile
-        }
-      }
-    }
-
-    const swProfiles = [
-      { prefix: 'avc1.42e0', label: 'H.264 Fast' },
-      { prefix: 'avc1.4d00', label: 'H.264 Main' },
-      { prefix: 'avc1.6400', label: 'H.264 High' },
-    ];
-    for (const prof of swProfiles) {
-      const cfg: VideoEncoderConfig = {
-        codec: `${prof.prefix}${levelHex}`,
-        width,
-        height,
-        framerate: fps,
-        bitrate,
-        bitrateMode: 'variable',
-        latencyMode: 'realtime',
-        alpha: 'discard',
-      };
-      try {
-        const sup = await VideoEncoder.isConfigSupported(cfg);
-        if (sup?.supported) {
-          return {
-            container: 'mp4',
-            codec: 'avc',
-            encoderConfig: cfg,
-            effectiveFps: fps,
-            tierLabel: `${prof.label} · ${Math.min(width, height)}p${fps}`,
-          };
-        }
-      } catch {
-        // Continue down ladder
-      }
-    }
-  }
-
-  for (const webmCodec of ['vp8', 'vp9'] as const) {
-    const codecStr = webmCodec === 'vp8' ? 'vp8' : 'vp09.00.10.08';
-    const cfg: VideoEncoderConfig = {
-      codec: codecStr,
-      width,
-      height,
-      framerate: 30,
-      bitrate: computeTargetBitrate(width, height, 30),
-      latencyMode: 'realtime',
-      alpha: 'discard',
-    };
+  const ladder = buildH264ProbeLadder(width, height, requestedFps, isSoftwareEnv);
+  for (const step of ladder) {
     try {
-      const sup = await VideoEncoder.isConfigSupported(cfg);
+      const sup = await VideoEncoder.isConfigSupported(step.config);
       if (sup?.supported) {
         return {
-          container: 'webm',
-          codec: webmCodec,
-          encoderConfig: cfg,
-          effectiveFps: 30,
-          tierLabel: `${webmCodec.toUpperCase()} · ${Math.min(width, height)}p30`,
+          container: 'mp4',
+          codec: 'avc',
+          encoderConfig: sup.config || step.config,
+          effectiveFps: step.fps,
+          tierLabel: `${step.profileLabel} ${step.levelLabel} · ${Math.min(width, height)}p${step.fps}`,
         };
       }
     } catch {
-      // Try next
+      // Continue down H.264 probe ladder cleanly
     }
   }
 
@@ -686,7 +665,7 @@ async function exportTrailerVideoViaServerFfmpeg(
     }
 
     const exportId = project.exportId || createUniqueExportId();
-    const filename = buildUniqueExportFilename(exportProject, 'mp4');
+    const filename = buildUniqueExportFilename(exportProject);
     const blob = new Blob([mp4ArrayBuffer], { type: 'video/mp4' });
     const downloadUrl = URL.createObjectURL(blob);
 
@@ -794,13 +773,11 @@ export async function exportTrailerVideo(
     containerLabel: 'Mastering -16 LUFS stereo audio & initializing encoder...',
   });
 
-  // 2. Register WASM AAC encoder only once globally when native WebCodecs AAC is absent
+  // 2. Register @mediabunny/aac-encoder conditionally when !(await canEncodeAudio('aac'))
+  //    so Firefox & Linux export social-compliant H.264 + 48kHz AAC MP4 instead of WebM!
   let usingWasmAac = false;
   try {
-    const hasNativeAac = await canEncodeAudio('aac', {
-      numberOfChannels: 2,
-      sampleRate: 48000,
-    });
+    const hasNativeAac = await canEncodeAudio('aac');
     if (!hasNativeAac) {
       if (!wasmAacRegistered) {
         registerAacEncoder();
@@ -815,12 +792,12 @@ export async function exportTrailerVideo(
         wasmAacRegistered = true;
         usingWasmAac = true;
       } catch {
-        // Fallback audio probe below handles any edge case
+        // Handled by audio codec probe below
       }
     }
   }
 
-  // 3. Render deterministic stereo mixdown mastered to -16.0 LUFS / -1.0 dBTP
+  // 3. Render deterministic stereo mixdown mastered to -16.0 LUFS / -1.0 dBTP at 48kHz
   const mixedAudioBuffer = await renderOfflineAudioMixdown(exportProject, durationSec);
 
   if (abortSignal?.aborted) {
@@ -828,36 +805,34 @@ export async function exportTrailerVideo(
   }
 
   const mp4Format = new Mp4OutputFormat({ fastStart: 'in-memory' });
-  const webmFormat = new WebMOutputFormat();
   const mediumQuality = new Quality('medium');
   const highQuality = new Quality('high');
 
-  let useMp4 = probedPipeline ? probedPipeline.container === 'mp4' : false;
   let activeVideoCodec: VideoCodec | null = probedPipeline ? probedPipeline.codec : null;
   let fallbackCanvasCodec: VideoCodec | null = null;
 
   if (!activeVideoCodec) {
-    const webmSupportedVideo = webmFormat.getSupportedVideoCodecs();
-    const orderedWebm = (['vp8', 'vp9'] as const).filter((c) => webmSupportedVideo.includes(c));
-    fallbackCanvasCodec = await getFirstEncodableVideoCodec([...orderedWebm], {
-      width: targetSpec.width,
-      height: targetSpec.height,
-      frameRate: effectiveFps,
-      quality: mediumQuality,
-    });
+    // Try Mediabunny MP4 H.264 codec negotiation before giving up (strictly MP4 — zero WebM output!)
+    const mp4SupportedVideo = mp4Format.getSupportedVideoCodecs();
+    const orderedMp4Video = (['avc'] as const).filter((c) => mp4SupportedVideo.includes(c));
+    fallbackCanvasCodec = orderedMp4Video.length
+      ? await getFirstEncodableVideoCodec([...orderedMp4Video], {
+          width: targetSpec.width,
+          height: targetSpec.height,
+          frameRate: effectiveFps,
+          quality: mediumQuality,
+        })
+      : null;
     if (!fallbackCanvasCodec) {
       throw new Error(
-        'WebCodecs video encoding is not supported in this browser environment. Switch Render Engine to Server FFmpeg or use Chrome/Edge/Safari 16.4+.'
+        'This browser does not support H.264 MP4 WebCodecs encoding. Switch to Server FFmpeg MP4 or use Chrome, Edge, Safari 16.4+, or Firefox with H.264 support.'
       );
     }
-    useMp4 = false;
     activeVideoCodec = fallbackCanvasCodec;
   }
 
-  const formatSupportedAudio = useMp4
-    ? mp4Format.getSupportedAudioCodecs()
-    : webmFormat.getSupportedAudioCodecs();
-  const preferredAudioOrder = useMp4 ? (['aac', 'opus', 'mp3'] as const) : (['opus', 'vorbis'] as const);
+  const formatSupportedAudio = mp4Format.getSupportedAudioCodecs();
+  const preferredAudioOrder = ['aac', 'mp3', 'opus'] as const;
   const orderedAudioCandidates = [
     ...preferredAudioOrder.filter((c) => formatSupportedAudio.includes(c)),
     ...formatSupportedAudio.filter((c) => !(preferredAudioOrder as readonly string[]).includes(c)),
@@ -871,13 +846,11 @@ export async function exportTrailerVideo(
       })
     : null;
 
-  const videoBadge = probedPipeline ? probedPipeline.tierLabel : activeVideoCodec.toUpperCase();
+  const videoBadge = probedPipeline ? probedPipeline.tierLabel : `H.264 · ${Math.min(targetSpec.width, targetSpec.height)}p${effectiveFps}`;
   const audioBadge = audioCodec
-    ? ` + ${audioCodec.toUpperCase()}${usingWasmAac && audioCodec === 'aac' ? ' WASM' : ''}`
+    ? ` + 48kHz ${audioCodec.toUpperCase()}${usingWasmAac && audioCodec === 'aac' ? ' WASM' : ''}`
     : '';
-  const containerLabel = useMp4
-    ? `MP4 (${videoBadge}${audioBadge})`
-    : `WebM (${videoBadge}${audioBadge})`;
+  const containerLabel = `MP4 FastStart (${videoBadge}${audioBadge})`;
 
   // 4. Single-Context Offscreen WebGL2 Engine with Mobile Memory Guard (MSAA off, zero multi-pass bloom/MRT)
   const isHighRes1080p = targetSpec.width * targetSpec.height >= 1_800_000;
@@ -906,7 +879,7 @@ export async function exportTrailerVideo(
 
   const target = new BufferTarget();
   const output = new Output({
-    format: useMp4 ? mp4Format : webmFormat,
+    format: mp4Format,
     target,
   });
 
@@ -1108,10 +1081,8 @@ export async function exportTrailerVideo(
     }
 
     const exportId = project.exportId || createUniqueExportId();
-    const mimeType = useMp4 ? 'video/mp4' : 'video/webm';
-    const ext = useMp4 ? 'mp4' : 'webm';
-    const filename = buildUniqueExportFilename(exportProject, ext);
-    const blob = new Blob([rawBuffer], { type: mimeType });
+    const filename = buildUniqueExportFilename(exportProject);
+    const blob = new Blob([rawBuffer], { type: 'video/mp4' });
     const downloadUrl = URL.createObjectURL(blob);
 
     onProgress({

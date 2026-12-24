@@ -126,7 +126,7 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
                 <span className="text-slate-300 font-medium">
                   {report.hasApiKey
                     ? `${readyCount}/${totalCount} media pipelines reachable`
-                    : 'Server GEMINI_API_KEY is not configured'}
+                    : 'Server AI credentials are not configured'}
                 </span>
                 <span className="text-slate-500 font-mono tabular-nums">
                   {new Date(report.checkedAt).toLocaleTimeString()}

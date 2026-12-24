@@ -348,18 +348,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">Memory Architecture</span>
-                <span className="font-mono text-slate-100 mt-0.5 block">
-                  {effectiveEngine === 'server_ffmpeg'
-                    ? 'Server FFmpeg Stream'
-                    : 'Single-Context WebGL2'}
+                <span className="text-slate-400 block">Container & Codec Ladder</span>
+                <span className="font-mono text-emerald-300 mt-0.5 block">
+                  MP4 FastStart · H.264 L4.2→4.0 + 48kHz AAC
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">Broadcast Audio Master</span>
+                <span className="text-slate-400 block">Broadcast Audio & Shutter</span>
                 <span className="text-slate-100 mt-0.5 block truncate">
                   -16 LUFS · {hasLyria ? project.lyriaMusicModel || 'Lyria 3.5' : '4-Stem'}
-                  {hasUnifiedVo || project.voiceVolume > 0 ? ' + VO' : ''}
+                  {hasUnifiedVo || project.voiceVolume > 0 ? ' + VO' : ''} ·{' '}
+                  {project.format.shutterAngleDeg ?? project.styleBible?.shutterAngleDeg ?? 180}° shutter
                 </span>
               </div>
             </div>

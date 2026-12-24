@@ -69,7 +69,54 @@ import {
   resolveVisualCasting,
 } from './workspaceStore';
 import { stripForbiddenCanvasLabel } from './uiTexturePainter';
-import type { TargetDurationSec } from '../types/trailer';
+import { buildH264ProbeLadder } from './videoExporter';
+import {
+  CAMERA_VERBS,
+  DEFAULT_STYLE_BIBLE,
+  DIRECTIONAL_LIGHTING_PRESETS,
+  LENS_FOV_PRESETS,
+  type TargetDurationSec,
+} from '../types/trailer';
+import {
+  appendStyleBibleRule,
+  isValidCameraVerb,
+  isValidDirectionalLightingPreset,
+  normalizeStyleBible,
+  resolveCameraVerbRig,
+  resolveDirectionalLightingPreset,
+} from './visualDirection';
+import { runBestOfNVlmCritique, saveFixToStyleBible } from './directorPatcher';
+import {
+  CRAFT_MOTION_GRAMMAR_PREFIX,
+  CRAFT_PREFIX_SECTION_ORDER,
+  estimateTokenCount,
+} from '../server/craftSystemPrefix';
+import {
+  assertPublicHttpUrl,
+  isPrivateOrReservedIp,
+  parseAllowedOrigins,
+} from '../server/security';
+import {
+  annotateTimelineRenderModes,
+  inferBeatRenderMode,
+  inferDirectorIntent,
+} from './intentRouter';
+import {
+  normalizeVaultHierarchy,
+  queryIsolatedTasteMemory,
+  vaultSelectionToCompanyWorkspace,
+} from '../server/adapters/mongoVaultAdapter';
+import { buildS3SigV4Headers } from '../server/adapters/storageAdapter';
+import { extractReferenceVideoInE2b } from '../server/adapters/e2bAdapter';
+import {
+  buildBlenderCyclesScript,
+  buildColabMcpHeaders,
+  consumeColabOAuthState,
+  createColabOAuthState,
+  normalizeGpuRuntime,
+} from '../server/adapters/colabMcpAdapter';
+import fs from 'node:fs';
+import path from 'node:path';
 
 test('closed-form damped spring and motionmaxxing oversizeArrival (1.06 -> 1.0) are deterministic', () => {
   const atZero = spring({ frame: 0, fps: 60, stiffness: 180, damping: 14, mass: 1 });
@@ -738,4 +785,358 @@ test('V5 Cost-Optimized 1-Clip Multi-Shot Omni Engine, Local Casting, Literal Sa
     }
   }
 });
+
+test('H.264 WebCodecs probe ladder starts at Level 4.2 (1080x1920 60fps) and steps cleanly down to Level 4.0 (30fps) with zero WebM', () => {
+  const ladder60 = buildH264ProbeLadder(1080, 1920, 60, false);
+  assert.ok(ladder60.length >= 4);
+  assert.equal(ladder60[0].codec, 'avc1.64002a');
+  assert.equal(ladder60[0].fps, 60);
+  assert.equal(ladder60[1].codec, 'avc1.4d002a');
+  assert.equal(ladder60[1].fps, 60);
+  assert.ok(
+    ladder60.some((e) => e.codec === 'avc1.4d0028' && e.fps === 30),
+    'Probe ladder must step down cleanly to H.264 Level 4.0 (avc1.4d0028) at 30fps'
+  );
+  for (const entry of ladder60) {
+    assert.ok(entry.codec.startsWith('avc1.'), `Expected H.264 AVC codec, got ${entry.codec}`);
+    assert.equal(entry.config.width % 2, 0);
+    assert.equal(entry.config.height % 2, 0);
+  }
+
+  const ladder30Mobile = buildH264ProbeLadder(1080, 1920, 30, true);
+  assert.equal(ladder30Mobile[0].fps, 30);
+  assert.ok(ladder30Mobile.some((e) => e.codec === 'avc1.4d0028'));
+});
+
+test('Deterministic Craft System Prefix exceeds 4,096 tokens and preserves strict 4-section caching order', () => {
+  const tokens = estimateTokenCount(CRAFT_MOTION_GRAMMAR_PREFIX);
+  assert.ok(
+    tokens >= 4096,
+    `Expected static craft system prefix >= 4096 tokens for implicit caching, got ${tokens}`
+  );
+
+  let prevIdx = -1;
+  for (const heading of CRAFT_PREFIX_SECTION_ORDER) {
+    const idx = CRAFT_MOTION_GRAMMAR_PREFIX.indexOf(heading);
+    assert.ok(idx > prevIdx, `Expected section "${heading}" to appear strictly in order (idx=${idx}, prev=${prevIdx})`);
+    prevIdx = idx;
+  }
+
+  // Verify every single one of the 22 camera verbs and 6 lighting presets is documented in Section 2
+  for (const verb of CAMERA_VERBS) {
+    assert.ok(
+      CRAFT_MOTION_GRAMMAR_PREFIX.includes(`"${verb}"`),
+      `Missing camera verb "${verb}" in static prefix`
+    );
+  }
+  for (const preset of Object.keys(DIRECTIONAL_LIGHTING_PRESETS)) {
+    assert.ok(
+      CRAFT_MOTION_GRAMMAR_PREFIX.includes(`"${preset}"`),
+      `Missing lighting preset "${preset}" in static prefix`
+    );
+  }
+});
+
+test('Style Bible optics/lighting presets, 22 camera verbs, M+/M- learned rules, and Best-of-N VLM critique loop work deterministically', async () => {
+  assert.equal(CAMERA_VERBS.length, 22);
+  assert.equal(Object.keys(DIRECTIONAL_LIGHTING_PRESETS).length, 6);
+  assert.deepEqual(
+    Object.keys(LENS_FOV_PRESETS).map(Number).sort((a, b) => b - a),
+    [84, 47, 29]
+  );
+
+  for (const verb of CAMERA_VERBS) {
+    assert.equal(isValidCameraVerb(verb), true);
+    const { cameraRig } = resolveCameraVerbRig(verb);
+    assert.ok(Number.isFinite(cameraRig.startZoom) && Number.isFinite(cameraRig.endZoom));
+  }
+  assert.equal(isValidCameraVerb('invented_verb'), false);
+
+  for (const key of Object.keys(DIRECTIONAL_LIGHTING_PRESETS)) {
+    assert.equal(isValidDirectionalLightingPreset(key), true);
+    const presetKey = resolveDirectionalLightingPreset(key);
+    assert.equal(presetKey, key);
+  }
+
+  // M+/M- learned rule persistence & deduplication
+  let bible = normalizeStyleBible({ ...DEFAULT_STYLE_BIBLE, learnedRules: [] });
+  bible = appendStyleBibleRule(bible, 'M+', 'Keep Scene 1 headlines under 5 punchy words.');
+  bible = saveFixToStyleBible(bible, 'M-', 'Never place callout pills below y=0.78 on 9:16.');
+  bible = appendStyleBibleRule(bible, 'M+', 'keep scene 1 headlines under 5 punchy words.'); // duplicate ignored
+  assert.equal(bible.learnedRules.length, 2);
+  assert.ok(bible.learnedRules.some((r) => r.polarity === 'M+'));
+  assert.ok(bible.learnedRules.some((r) => r.polarity === 'M-'));
+
+  // Geometry gate verifies monotonic temporal order & scores cleanly
+  const outOfOrderScenes = NGURU_OS_PROJECT.scenes.map((s, idx) =>
+    idx === 2 ? { ...s, startTimeSec: 0.2 } : s
+  );
+  const geom = runGeometryAndCausalityGate(
+    outOfOrderScenes,
+    NGURU_OS_PROJECT.brand,
+    '9:16',
+    124
+  );
+  assert.equal(geom.passed, true);
+  assert.equal(geom.checks.temporalOrderClean, true);
+  assert.ok(geom.score >= 70 && geom.score <= 100);
+  assert.ok(geom.totalRepairs >= 1);
+
+  // Best-of-N VLM Critique runs max 2 passes and retains the highest-scoring revision
+  let calls = 0;
+  const result = await runBestOfNVlmCritique({
+    scenes: NGURU_OS_PROJECT.scenes,
+    brand: NGURU_OS_PROJECT.brand,
+    aspectRatio: '9:16',
+    bpm: 124,
+    maxPasses: 2,
+    renderContactSheet: async () => 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    evaluateContactSheet: async (_sheet, _scenes, passIndex) => {
+      calls += 1;
+      if (passIndex === 1) {
+        return {
+          approved: false,
+          score: 89,
+          summary: 'Sharpen Scene 1 camera verb to dolly_push.',
+          patches: [{ sceneIndex: 0, cameraVerb: 'dolly_push', lightingPreset: 'golden_rim_right' }],
+        };
+      }
+      // Second pass scores lower — Best-of-N must retain Pass 1's superior revision!
+      return {
+        approved: false,
+        score: 76,
+        summary: 'Second pass regressed.',
+        patches: [{ sceneIndex: 0, headline: 'Regressed Headline' }],
+      };
+    },
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.passesRun, 2);
+  assert.equal(result.bestScore, 89);
+  assert.equal(result.bestScenes[0].cameraVerb, 'dolly_push');
+  assert.equal(result.bestScenes[0].lightingPreset, 'golden_rim_right');
+  assert.notEqual(result.bestScenes[0].kineticText.headline, 'Regressed Headline');
+});
+
+test('Security hardening blocks SSRF localhost/private/metadata/non-http URLs and parses strict CORS allowlists', async () => {
+  // Private/reserved IPv4 & IPv6 detection
+  assert.equal(isPrivateOrReservedIp('127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('10.0.0.5'), true);
+  assert.equal(isPrivateOrReservedIp('172.16.10.1'), true);
+  assert.equal(isPrivateOrReservedIp('192.168.1.20'), true);
+  assert.equal(isPrivateOrReservedIp('169.254.169.254'), true);
+  assert.equal(isPrivateOrReservedIp('::1'), true);
+  assert.equal(isPrivateOrReservedIp('fc00::1'), true);
+  assert.equal(isPrivateOrReservedIp('fe80::1'), true);
+  assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+
+  // Blocked SSRF URLs
+  const blockedUrls = [
+    'http://localhost:3000/api/health',
+    'http://127.0.0.1:3000',
+    'http://10.0.0.1/admin',
+    'http://172.16.0.1/internal',
+    'http://192.168.1.1/router',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::1]:3000',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'file:///etc/passwd',
+    'ftp://example.com/secret.txt',
+    'javascript:alert(1)',
+  ];
+  for (const bad of blockedUrls) {
+    await assert.rejects(
+      () => assertPublicHttpUrl(bad),
+      `Expected assertPublicHttpUrl to reject "${bad}"`
+    );
+  }
+
+  // Strict CORS allowlist parsing
+  const origins = parseAllowedOrigins(
+    'https://studio.example.com, http://localhost:3000, not-a-url, ftp://bad.example.com'
+  );
+  assert.equal(origins.size, 2);
+  assert.equal(origins.has('https://studio.example.com'), true);
+  assert.equal(origins.has('http://localhost:3000'), true);
+});
+
+test('Multi-Brand Vault strictly isolates Company -> Sub-Brand -> Product context and M+/M- taste memory', async () => {
+  const exampleVaultPath = path.resolve(process.cwd(), 'data/vault.example.json');
+  const parsedExample = JSON.parse(fs.readFileSync(exampleVaultPath, 'utf8'));
+  const vault = normalizeVaultHierarchy(parsedExample);
+
+  assert.ok(vault.companies.length >= 2);
+  assert.ok(vault.products.length >= 2);
+
+  // Query Nguru OS isolated memory — must NEVER contain Acme Cloud / Acme Deploy rules
+  const nguruMemory = await queryIsolatedTasteMemory({
+    vault,
+    companyId: 'co-nguru-edtech',
+    subBrandId: 'sb-nguru-schools',
+    productId: 'prod-nguru-os',
+    queryText: 'classroom lighting and typography rules',
+    limit: 6,
+  });
+  assert.ok(nguruMemory.length >= 1);
+  for (const item of nguruMemory) {
+    assert.equal(item.companyId, 'co-nguru-edtech');
+    assert.equal(item.productId, 'prod-nguru-os');
+    assert.ok(!item.lesson.toLowerCase().includes('acme'), 'Nguru memory must never leak Acme rules');
+  }
+
+  // Query Acme Deploy isolated memory — must NEVER contain Nguru rules
+  const acmeMemory = await queryIsolatedTasteMemory({
+    vault,
+    companyId: 'co-acme-cloud',
+    subBrandId: 'sb-acme-velocity',
+    productId: 'prod-acme-deploy',
+    queryText: 'kinetic typography and terminal UI motion',
+    limit: 6,
+  });
+  assert.ok(acmeMemory.length >= 1);
+  for (const item of acmeMemory) {
+    assert.equal(item.companyId, 'co-acme-cloud');
+    assert.equal(item.productId, 'prod-acme-deploy');
+    assert.ok(!item.lesson.toLowerCase().includes('nguru'), 'Acme memory must never leak Nguru rules');
+  }
+
+  // Switching product selection cleanly swaps domain, palette, and StyleBible
+  const nguruSel = vaultSelectionToCompanyWorkspace(vault, 'prod-nguru-os');
+  const acmeSel = vaultSelectionToCompanyWorkspace(vault, 'prod-acme-deploy');
+  assert.equal(nguruSel.workspace.domain, 'nguru.org');
+  assert.equal(acmeSel.workspace.domain, 'acmecloud.example');
+  assert.notEqual(nguruSel.workspace.primaryHex, acmeSel.workspace.primaryHex);
+});
+
+test('Intent Auto-Router infers duration, aspect ratio, per-beat renderMode, surgical edits, and asks <= 2 questions only when vague', () => {
+  const defaults = {
+    durationSec: 45 as TargetDurationSec,
+    aspectRatio: '9:16' as const,
+    contentMode: 'organic_value_story' as const,
+    visualDirection: 'luxury_editorial' as const,
+  };
+
+  // Specific prompt -> zero clarifying questions, auto-routes duration + aspect + renderMode
+  const specific = inferDirectorIntent(
+    'Create a 60 second YouTube 16:9 product showcase featuring real UI dashboard metrics and cinematic classroom footage.',
+    defaults
+  );
+  assert.equal(specific.targetDurationSec, 60);
+  assert.equal(specific.aspectRatio, '16:9');
+  assert.equal(specific.intentType, 'create_film');
+  assert.equal(specific.clarifyingQuestions.length, 0);
+
+  // Surgical revision prompt -> preserves untouched scenes
+  const edit = inferDirectorIntent('Make Scene 2 faster and zoom tighter on the fee tracker.', defaults);
+  assert.equal(edit.intentType, 'surgical_edit');
+  assert.equal(edit.clarifyingQuestions.length, 0);
+
+  // Ultra-vague prompt -> asks 1-2 short clarifying questions (never > 2)
+  const vague = inferDirectorIntent('make a video', defaults);
+  assert.equal(vague.intentType, 'clarify');
+  assert.ok(vague.clarifyingQuestions.length >= 1 && vague.clarifyingQuestions.length <= 2);
+
+  // Per-beat render mode classification covers all 3 modes cleanly
+  const annotated = annotateTimelineRenderModes(NGURU_OS_PROJECT.scenes);
+  assert.equal(annotated.length, NGURU_OS_PROJECT.scenes.length);
+  for (const scene of annotated) {
+    assert.ok(
+      scene.renderMode === 'code_motion' ||
+        scene.renderMode === 'generative_footage' ||
+        scene.renderMode === 'hybrid_layered'
+    );
+  }
+  assert.equal(
+    inferBeatRenderMode({
+      ...NGURU_OS_PROJECT.scenes[0],
+      visualWorld: 'editorial_color_typography',
+      brollPrompt: '',
+      narrationLine: 'Clean software workflow automation.',
+      motionGraphic: {
+        kind: 'system_flowchart',
+        title: 'Connected Workflow',
+      },
+    }),
+    'code_motion'
+  );
+});
+
+test('S3 SigV4 signing produces valid AWS4-HMAC-SHA256 headers and E2B URL extractor blocks SSRF targets', async () => {
+  const headers = buildS3SigV4Headers({
+    method: 'PUT',
+    url: new URL('https://storage.yandexcloud.net/demo-bucket/vault/logo.png'),
+    region: 'ru-central1',
+    accessKeyId: 'YCAJEDEMOKEY123456',
+    secretAccessKey: 'YCPDEMOSECRET987654321',
+    contentType: 'image/png',
+    payload: Buffer.from('test-png-bytes'),
+    now: new Date('2026-12-24T12:00:00.000Z'),
+  });
+  assert.ok(headers.Authorization.startsWith('AWS4-HMAC-SHA256 Credential=YCAJEDEMOKEY123456/20261224/ru-central1/s3/aws4_request'));
+  assert.equal(headers['x-amz-date'], '20261224T120000Z');
+  assert.ok(headers['x-amz-content-sha256'].length === 64);
+
+  // E2B video extraction must reject cloud metadata / localhost URLs via SSRF guard
+  await assert.rejects(
+    () => extractReferenceVideoInE2b('http://169.254.169.254/latest/meta-data/'),
+    /private|loopback|reserved|metadata|blocked/i
+  );
+});
+
+test('Google Colab Remote MCP enforces single-use CSRF state, Bearer + X-Goog-User-Project headers, GPU normalization, and Blender Cycles scripts', () => {
+  // 1. Wrong nonce fails and invalidates/does not accept forged callback
+  const pair1 = createColabOAuthState();
+  assert.equal(consumeColabOAuthState(pair1.state, 'wrong-nonce'), false);
+  // Single-use: even the right nonce cannot replay after state was consumed
+  assert.equal(consumeColabOAuthState(pair1.state, pair1.nonce), false);
+
+  // 2. Valid state + matching nonce succeeds exactly once
+  const pair2 = createColabOAuthState();
+  assert.equal(consumeColabOAuthState(pair2.state, pair2.nonce), true);
+  assert.equal(consumeColabOAuthState(pair2.state, pair2.nonce), false);
+
+  // 3. Headers attach Bearer token and optional X-Goog-User-Project
+  const withQuota = buildColabMcpHeaders('ya29.test-token', 'my-billing-proj');
+  assert.equal(withQuota.Authorization, 'Bearer ya29.test-token');
+  assert.equal(withQuota['X-Goog-User-Project'], 'my-billing-proj');
+
+  const withoutQuota = buildColabMcpHeaders('ya29.test-token', '');
+  assert.equal(withoutQuota.Authorization, 'Bearer ya29.test-token');
+  assert.equal(withoutQuota['X-Goog-User-Project'], undefined);
+
+  // 4. GPU runtime normalizer supports T4, L4, A100 and falls back safely to L4
+  assert.equal(normalizeGpuRuntime('t4'), 'T4');
+  assert.equal(normalizeGpuRuntime('L4'), 'L4');
+  assert.equal(normalizeGpuRuntime('a100'), 'A100');
+  assert.equal(normalizeGpuRuntime('unknown-gpu'), 'L4');
+
+  // 5. Blender Cycles script configures GPU rendering cleanly
+  const script = buildBlenderCyclesScript({
+    productName: 'Nguru OS',
+    primaryHex: '#F4835B',
+    gpuRuntime: 'A100',
+    samples: 128,
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    sceneCount: 6,
+  });
+  assert.ok(script.includes("scene.render.engine = 'CYCLES'"));
+  assert.ok(script.includes("scene.cycles.device = 'GPU'"));
+  assert.ok(script.includes('READY_CYCLES_GPU_A100'));
+});
+
+test('.env.example hygiene includes Google Colab OAuth vars and zero deprecated Pexels/ElevenLabs references', () => {
+  const envExample = fs.readFileSync(path.resolve(process.cwd(), '.env.example'), 'utf8');
+  assert.ok(envExample.includes('GOOGLE_CLIENT_ID'));
+  assert.ok(envExample.includes('GOOGLE_CLIENT_SECRET'));
+  assert.ok(envExample.includes('OAUTH_REDIRECT_URI'));
+  assert.ok(envExample.includes('COLAB_QUOTA_PROJECT'));
+  assert.equal(envExample.includes('PEXELS_API_KEY'), false);
+  assert.equal(envExample.includes('ELEVENLABS_API_KEY'), false);
+});
+
+
 

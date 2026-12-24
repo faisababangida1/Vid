@@ -3,21 +3,25 @@
 
 @layer base {
   :root {
-    --background: #0B0D12;
-    --stage: #07080B;
-    --surface: #12161F;
-    --surface-hover: #181D29;
-    --border: #1E2533;
-    --primary: #3B82F6;
-    --text-primary: #F1F5F9;
-    --text-muted: #94A3B8;
+    --background: #111618;
+    --stage: #0D1113;
+    --surface: #182023;
+    --surface-hover: #1E282C;
+    --border: rgba(191, 201, 193, 0.12);
+    --hairline: rgba(191, 201, 193, 0.08);
+    --primary: #F4835B;
+    --primary-bright: #FF9E6D;
+    --ember-core: #FFF1DC;
+    --text-primary: #BFC9C1;
+    --text-strong: #E6EDE8;
+    --text-muted: #6E7E7B;
   }
 
   body {
     font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
     background-color: var(--background);
     color: var(--text-primary);
-    letter-spacing: 0.005em;
+    letter-spacing: 0.006em;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -35,21 +39,126 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Clean studio scrollbars */
+/* Subtle architectural blueprint crosshair grid */
+.blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(191, 201, 193, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(191, 201, 193, 0.055) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Molten ember action button gradient */
+.btn-ember {
+  background: linear-gradient(135deg, #F4835B 0%, #FF9E6D 100%);
+  color: #111618;
+  box-shadow: 0 0 24px rgba(244, 131, 91, 0.24), inset 0 1px 0 rgba(255, 241, 220, 0.45);
+}
+
+.btn-ember:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 0 30px rgba(255, 158, 109, 0.34), inset 0 1px 0 rgba(255, 241, 220, 0.55);
+}
+
+/* Geometric Living Voice Avatar Keyframes (compositor-only transform/opacity) */
+@keyframes emberBreathe {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.88;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+
+@keyframes emberListenPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+@keyframes emberOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes emberSpeakWave {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.92;
+  }
+  25% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.99);
+    opacity: 0.9;
+  }
+  75% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.avatar-breathe {
+  animation: emberBreathe 4.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.avatar-listen-ring {
+  animation: emberListenPulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.avatar-orbit-slow {
+  animation: emberOrbitSpin 16s linear infinite;
+}
+
+.avatar-orbit-fast {
+  animation: emberOrbitSpin 3.2s linear infinite;
+}
+
+.avatar-speak-core {
+  animation: emberSpeakWave 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .avatar-breathe,
+  .avatar-listen-ring,
+  .avatar-orbit-slow,
+  .avatar-orbit-fast,
+  .avatar-speak-core {
+    animation: none;
+  }
+}
+
+/* Smoked Sage & Obsidian scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0D12;
+  background: #111618;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232B3B;
+  background: rgba(191, 201, 193, 0.16);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(191, 201, 193, 0.28);
 }

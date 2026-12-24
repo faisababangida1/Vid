@@ -87,10 +87,20 @@ export function ensureAccessibleTextHex(
   return whiteContrast >= darkContrast ? '#F8FAFC' : '#090D16';
 }
 
+export interface GeometryGateChecks {
+  overlapClean: boolean;
+  safeZoneClean: boolean;
+  contrastClean: boolean;
+  temporalOrderClean: boolean;
+}
+
 export interface GeometryAuditReport {
   scenes: DirectorScene[];
   adjustedBrand: BrandProfile;
   totalRepairs: number;
+  passed: boolean;
+  score: number;
+  checks: GeometryGateChecks;
   summary: string;
 }
 
@@ -339,15 +349,86 @@ export function runGeometryAndCausalityGate(
     };
   });
 
+  // 7. Strict temporal order verification (monotonic startBeat & startTimeSec, positive durations)
+  const orderedScenes = recalculateSceneStartBeats(repairedScenes, bpm);
+  for (let i = 0; i < orderedScenes.length; i++) {
+    const rawStart = rawScenes[i]?.startTimeSec;
+    const fixedStart = orderedScenes[i]?.startTimeSec;
+    if (
+      typeof rawStart === 'number' &&
+      typeof fixedStart === 'number' &&
+      Math.abs(rawStart - fixedStart) > 0.05
+    ) {
+      totalRepairs += 1;
+    }
+  }
+  let temporalOrderClean = orderedScenes.length > 0;
+  let overlapClean = true;
+  let safeZoneClean = true;
+
+  for (let i = 0; i < orderedScenes.length; i++) {
+    const sc = orderedScenes[i];
+    const startSec = sc.startTimeSec ?? 0;
+    const durSec = sc.durationSec ?? 0;
+    if (durSec <= 0.25) {
+      temporalOrderClean = false;
+    }
+    if (i > 0) {
+      const prev = orderedScenes[i - 1];
+      const prevEndSec = (prev.startTimeSec ?? 0) + (prev.durationSec ?? 0);
+      if (startSec + 0.005 < prevEndSec || sc.startBeat < prev.startBeat) {
+        temporalOrderClean = false;
+      }
+    }
+    const ay = sc.kineticText.anchorY ?? 0.45;
+    if (ay < safeZones.topNorm - 0.001 || ay > safeZones.bottomNorm + 0.001) {
+      safeZoneClean = false;
+    }
+    const isFullCanvas =
+      sc.visualWorld === 'editorial_color_typography' ||
+      sc.visualWorld === 'white_collage_metaphor' ||
+      sc.visualWorld === 'full_bleed_broll' ||
+      sc.visualWorld === 'airy_light_brand_close';
+    const hasHero =
+      !isFullCanvas &&
+      sc.sceneType !== 'cold_open_tension' &&
+      sc.sceneType !== 'kinetic_statement' &&
+      sc.sceneType !== 'earned_cta' &&
+      (sc.uiSimulation.type !== 'none' || sc.sceneType === 'before_after_split');
+    if (hasHero && ay > 0.28) {
+      overlapClean = false;
+    }
+  }
+
+  const contrastClean =
+    getContrastRatio(accentHex, bgHex) >= 4.5 &&
+    getContrastRatio(ensureAccessibleTextHex('#F8FAFC', bgHex, 4.5), bgHex) >= 4.5;
+
+  const passed = overlapClean && safeZoneClean && contrastClean && temporalOrderClean;
+  const baseScore =
+    (overlapClean ? 25 : 0) +
+    (safeZoneClean ? 25 : 0) +
+    (contrastClean ? 25 : 0) +
+    (temporalOrderClean ? 25 : 0);
+  const score = clamp(Math.round(baseScore - Math.min(12, totalRepairs * 1.5)), 0, 100);
+
   const summary =
     totalRepairs > 0
-      ? `Geometry Gate verified ${repairedScenes.length} scenes (${totalRepairs} safe-zone, contrast & causality locks applied).`
-      : `Geometry Gate verified ${repairedScenes.length} scenes (100% safe-zone, WCAG contrast & causality compliant).`;
+      ? `Geometry Gate verified ${orderedScenes.length} scenes (${totalRepairs} safe-zone, contrast & temporal locks applied · score ${score}/100).`
+      : `Geometry Gate verified ${orderedScenes.length} scenes (100% safe-zone, WCAG contrast & temporal-order compliant · score ${score}/100).`;
 
   return {
-    scenes: repairedScenes,
+    scenes: orderedScenes,
     adjustedBrand,
     totalRepairs,
+    passed,
+    score,
+    checks: {
+      overlapClean,
+      safeZoneClean,
+      contrastClean,
+      temporalOrderClean,
+    },
     summary,
   };
 }

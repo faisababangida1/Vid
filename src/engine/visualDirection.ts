@@ -1,11 +1,21 @@
-import type {
-  BrandProfile,
-  DirectorScene,
-  EditorialVectorIconType,
-  HybridVisualTag,
-  SceneVisualWorld,
-  UiComparisonRows,
-  VisualDirectionMode,
+import {
+  CAMERA_VERBS,
+  DEFAULT_STYLE_BIBLE,
+  DIRECTIONAL_LIGHTING_PRESETS,
+  type BrandProfile,
+  type CameraRig,
+  type CameraVerb,
+  type DirectionalLightingPreset,
+  type DirectorScene,
+  type EditorialVectorIconType,
+  type HybridVisualTag,
+  type LensFovPreset,
+  type SceneVisualWorld,
+  type ShutterAnglePreset,
+  type StyleBible,
+  type StyleBibleRule,
+  type UiComparisonRows,
+  type VisualDirectionMode,
 } from '../types/trailer';
 import {
   buildCleanDisplayText,
@@ -13,6 +23,225 @@ import {
   cleanPublicDomain,
 } from './brandUtils';
 import { beatsToSeconds, recalculateSceneStartBeats } from './timeline';
+
+export const CAMERA_VERB_SPECS: Record<
+  CameraVerb,
+  { label: string; description: string; rig: CameraRig }
+> = {
+  dolly_push: {
+    label: 'Dolly Push',
+    description: 'Smooth forward optical push-in toward the focal subject.',
+    rig: { startZoom: 0.96, endZoom: 1.18, startPanX: 0, endPanX: 0, startPanY: 4, endPanY: 0, rotateX: 3, rotateY: -2, focusBlur: 0 },
+  },
+  dolly_pull: {
+    label: 'Dolly Pull',
+    description: 'Confident reverse pullback revealing full workspace context.',
+    rig: { startZoom: 1.2, endZoom: 0.96, startPanX: 0, endPanX: 0, startPanY: -2, endPanY: 4, rotateX: -2, rotateY: 2, focusBlur: 0 },
+  },
+  whip_zoom: {
+    label: 'Whip Zoom',
+    description: 'High-velocity snap zoom into a critical reveal beat.',
+    rig: { startZoom: 0.92, endZoom: 1.32, startPanX: -12, endPanX: 0, startPanY: 6, endPanY: 0, rotateX: 5, rotateY: -6, focusBlur: 1.4 },
+  },
+  orbit_drift: {
+    label: 'Orbit Drift',
+    description: 'Gentle orbital parallax drift showcasing 3D chassis depth.',
+    rig: { startZoom: 1.02, endZoom: 1.08, startPanX: -14, endPanX: 14, startPanY: 2, endPanY: -2, rotateX: 4, rotateY: -10, focusBlur: 0 },
+  },
+  orbit_arc_left: {
+    label: 'Orbit Arc Left',
+    description: 'Curved leftward arc around the hero product bevel.',
+    rig: { startZoom: 1.04, endZoom: 1.12, startPanX: 20, endPanX: -16, startPanY: 0, endPanY: 0, rotateX: 3, rotateY: 12, focusBlur: 0 },
+  },
+  orbit_arc_right: {
+    label: 'Orbit Arc Right',
+    description: 'Curved rightward arc sweeping key highlights across glass.',
+    rig: { startZoom: 1.04, endZoom: 1.12, startPanX: -20, endPanX: 16, startPanY: 0, endPanY: 0, rotateX: 3, rotateY: -12, focusBlur: 0 },
+  },
+  pedestal_reveal: {
+    label: 'Pedestal Reveal',
+    description: 'Vertical upward camera rise unveiling hero typography and UI.',
+    rig: { startZoom: 1.0, endZoom: 1.08, startPanX: 0, endPanX: 0, startPanY: 26, endPanY: -6, rotateX: 8, rotateY: 0, focusBlur: 0 },
+  },
+  pedestal_drop: {
+    label: 'Pedestal Drop',
+    description: 'Controlled vertical descent into lower focal metrics.',
+    rig: { startZoom: 1.06, endZoom: 1.12, startPanX: 0, endPanX: 0, startPanY: -22, endPanY: 10, rotateX: -7, rotateY: 0, focusBlur: 0 },
+  },
+  handheld_micro_drift: {
+    label: 'Handheld Micro-Drift',
+    description: 'Organic documentary camera micro-breathing with subtle life.',
+    rig: { startZoom: 1.01, endZoom: 1.06, startPanX: -6, endPanX: 6, startPanY: 4, endPanY: -4, rotateX: 2, rotateY: -3, focusBlur: 0 },
+  },
+  truck_left: {
+    label: 'Truck Left',
+    description: 'Lateral tracking glide leftward across cards and ledger rows.',
+    rig: { startZoom: 1.04, endZoom: 1.06, startPanX: 24, endPanX: -24, startPanY: 0, endPanY: 0, rotateX: 1, rotateY: 7, focusBlur: 0 },
+  },
+  truck_right: {
+    label: 'Truck Right',
+    description: 'Lateral tracking glide rightward following progression flow.',
+    rig: { startZoom: 1.04, endZoom: 1.06, startPanX: -24, endPanX: 24, startPanY: 0, endPanY: 0, rotateX: 1, rotateY: -7, focusBlur: 0 },
+  },
+  tilt_up_hero: {
+    label: 'Tilt Up Hero',
+    description: 'Heroic upward pitch imparting authority and relief.',
+    rig: { startZoom: 0.98, endZoom: 1.1, startPanX: 0, endPanX: 0, startPanY: 18, endPanY: -8, rotateX: 11, rotateY: -2, focusBlur: 0 },
+  },
+  tilt_down_detail: {
+    label: 'Tilt Down Detail',
+    description: 'Focused downward tilt toward an interactive proof element.',
+    rig: { startZoom: 1.06, endZoom: 1.18, startPanX: 0, endPanX: 0, startPanY: -16, endPanY: 12, rotateX: -10, rotateY: 2, focusBlur: 0 },
+  },
+  dutch_tension: {
+    label: 'Dutch Tension',
+    description: 'Off-kilter Act 1 tension framing underscoring daily operational friction.',
+    rig: { startZoom: 1.02, endZoom: 1.14, startPanX: -12, endPanX: 10, startPanY: 8, endPanY: -6, rotateX: 9, rotateY: -13, focusBlur: 0.6 },
+  },
+  rack_focus_snap: {
+    label: 'Rack Focus Snap',
+    description: 'Quick optical plane shift locking eyes onto the verified badge.',
+    rig: { startZoom: 1.0, endZoom: 1.24, startPanX: 4, endPanX: 0, startPanY: 0, endPanY: 0, rotateX: 2, rotateY: -4, focusBlur: 1.8 },
+  },
+  crash_zoom_in: {
+    label: 'Crash Zoom In',
+    description: 'Punchy aggressive push-in timed to a bass drop or reveal beat.',
+    rig: { startZoom: 0.9, endZoom: 1.34, startPanX: 0, endPanX: 0, startPanY: 8, endPanY: 0, rotateX: 4, rotateY: 0, focusBlur: 1.5 },
+  },
+  macro_ui_lock: {
+    label: 'Macro UI Lock',
+    description: 'Tight telephoto lock onto a single button, receipt, or approval.',
+    rig: { startZoom: 1.18, endZoom: 1.32, startPanX: 0, endPanX: 0, startPanY: 0, endPanY: -4, rotateX: 2, rotateY: -2, focusBlur: 0 },
+  },
+  parallax_glide: {
+    label: 'Parallax Glide',
+    description: 'Balanced diagonal 3D float accentuating layered depth planes.',
+    rig: { startZoom: 1.0, endZoom: 1.1, startPanX: -18, endPanX: 16, startPanY: 12, endPanY: -10, rotateX: 6, rotateY: -8, focusBlur: 0 },
+  },
+  over_shoulder_lean: {
+    label: 'Over-Shoulder Lean',
+    description: 'Intimate angled perspective peering onto the phone screen.',
+    rig: { startZoom: 1.06, endZoom: 1.16, startPanX: -16, endPanX: -4, startPanY: 6, endPanY: 0, rotateX: 7, rotateY: -14, focusBlur: 0 },
+  },
+  crane_rise: {
+    label: 'Crane Rise',
+    description: 'Sweeping upward crane pullback closing on brand identity.',
+    rig: { startZoom: 1.12, endZoom: 0.94, startPanX: 0, endPanX: 0, startPanY: 22, endPanY: -12, rotateX: -6, rotateY: 4, focusBlur: 0 },
+  },
+  static_lockoff: {
+    label: 'Static Lockoff',
+    description: 'Architectural tripod lockoff for razor-sharp closing CTA legibility.',
+    rig: { startZoom: 1.0, endZoom: 1.02, startPanX: 0, endPanX: 0, startPanY: 0, endPanY: 0, rotateX: 0, rotateY: 0, focusBlur: 0 },
+  },
+  breathe_hold: {
+    label: 'Breathe Hold',
+    description: 'Calm subtle 3% optical inhale giving voiceover space to land.',
+    rig: { startZoom: 1.0, endZoom: 1.04, startPanX: 0, endPanX: 0, startPanY: 2, endPanY: -2, rotateX: 1, rotateY: -1, focusBlur: 0 },
+  },
+};
+
+export function isValidCameraVerb(value: unknown): value is CameraVerb {
+  return typeof value === 'string' && (CAMERA_VERBS as readonly string[]).includes(value);
+}
+
+export function resolveCameraVerbRig(
+  verb?: string,
+  fallbackRig?: CameraRig
+): { cameraVerb: CameraVerb; cameraRig: CameraRig } {
+  const safeVerb: CameraVerb = isValidCameraVerb(verb) ? verb : 'dolly_push';
+  const presetRig = CAMERA_VERB_SPECS[safeVerb].rig;
+  return {
+    cameraVerb: safeVerb,
+    cameraRig: fallbackRig ? { ...presetRig, ...fallbackRig } : { ...presetRig },
+  };
+}
+
+export function isValidDirectionalLightingPreset(
+  value: unknown
+): value is DirectionalLightingPreset {
+  return typeof value === 'string' && value in DIRECTIONAL_LIGHTING_PRESETS;
+}
+
+export function resolveDirectionalLightingPreset(
+  preset?: string,
+  visualDirection?: VisualDirectionMode
+): DirectionalLightingPreset {
+  if (isValidDirectionalLightingPreset(preset)) return preset;
+  if (visualDirection === 'kinetic_collage') return 'balanced_daylight_fill';
+  if (visualDirection === 'dark_tech_launch') return 'backlit_halo_bloom';
+  return 'studio_softbox_left';
+}
+
+export function normalizeStyleBible(input?: Partial<StyleBible> | null): StyleBible {
+  const validFovs: LensFovPreset[] = [84, 47, 29];
+  const validShutters: ShutterAnglePreset[] = [0, 180, 240];
+  const validStepFps: Array<12 | 24 | 30> = [12, 24, 30];
+  const lensFovDeg: LensFovPreset = validFovs.includes(input?.lensFovDeg as LensFovPreset)
+    ? (input!.lensFovDeg as LensFovPreset)
+    : DEFAULT_STYLE_BIBLE.lensFovDeg;
+  const shutterAngleDeg: ShutterAnglePreset = validShutters.includes(
+    input?.shutterAngleDeg as ShutterAnglePreset
+  )
+    ? (input!.shutterAngleDeg as ShutterAnglePreset)
+    : DEFAULT_STYLE_BIBLE.shutterAngleDeg;
+  const assetStepFps: 12 | 24 | 30 = validStepFps.includes(
+    input?.assetStepFps as 12 | 24 | 30
+  )
+    ? (input!.assetStepFps as 12 | 24 | 30)
+    : DEFAULT_STYLE_BIBLE.assetStepFps;
+  const cameraFps: 30 | 60 = input?.cameraFps === 30 ? 30 : 60;
+  const lightingPreset = resolveDirectionalLightingPreset(input?.lightingPreset);
+  const learnedRules: StyleBibleRule[] = Array.isArray(input?.learnedRules)
+    ? input!.learnedRules
+        .filter((r) => r && (r.polarity === 'M+' || r.polarity === 'M-') && String(r.rule || '').trim())
+        .slice(0, 24)
+        .map((r, i) => ({
+          id: String(r.id || `rule-${i + 1}`),
+          polarity: r.polarity,
+          rule: String(r.rule).trim().slice(0, 220),
+          createdAt: String(r.createdAt || new Date().toISOString()),
+        }))
+    : DEFAULT_STYLE_BIBLE.learnedRules.map((r) => ({ ...r }));
+
+  return {
+    cutPacingRule: String(input?.cutPacingRule || DEFAULT_STYLE_BIBLE.cutPacingRule).trim().slice(0, 180),
+    transitionBudget: String(input?.transitionBudget || DEFAULT_STYLE_BIBLE.transitionBudget).trim().slice(0, 180),
+    silenceDropMs:
+      typeof input?.silenceDropMs === 'number' && Number.isFinite(input.silenceDropMs)
+        ? Math.max(0, Math.min(600, Math.round(input.silenceDropMs)))
+        : DEFAULT_STYLE_BIBLE.silenceDropMs,
+    lightingPreset,
+    lensFovDeg,
+    cameraFps,
+    assetStepFps,
+    shutterAngleDeg,
+    learnedRules,
+  };
+}
+
+export function appendStyleBibleRule(
+  bible: StyleBible | undefined,
+  polarity: 'M+' | 'M-',
+  ruleText: string
+): StyleBible {
+  const normalized = normalizeStyleBible(bible);
+  const cleanRule = ruleText.trim().slice(0, 220);
+  if (!cleanRule) return normalized;
+  const duplicate = normalized.learnedRules.some(
+    (r) => r.polarity === polarity && r.rule.toLowerCase() === cleanRule.toLowerCase()
+  );
+  if (duplicate) return normalized;
+  const nextRule: StyleBibleRule = {
+    id: `rule-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    polarity,
+    rule: cleanRule,
+    createdAt: new Date().toISOString(),
+  };
+  return {
+    ...normalized,
+    learnedRules: [nextRule, ...normalized.learnedRules].slice(0, 24),
+  };
+}
 
 /**
  * Hard-banned robotic AI SaaS filler phrases, developer jargon, and foreign clichés
@@ -501,10 +730,26 @@ export function applyVisualDirectionToScenes(
         }
       : undefined;
 
+    const defaultVerb = isFirst
+      ? 'handheld_micro_drift'
+      : isLast
+        ? 'static_lockoff'
+        : visualTag === 'REAL PHONE UI'
+          ? idx % 2 === 0
+            ? 'orbit_drift'
+            : 'dolly_push'
+          : idx % 3 === 0
+            ? 'pedestal_reveal'
+            : 'parallax_glide';
+    const resolvedVerb = isValidCameraVerb(scene.cameraVerb) ? scene.cameraVerb : defaultVerb;
+    const resolvedLighting = resolveDirectionalLightingPreset(scene.lightingPreset, mode);
+
     return {
       ...scene,
       visualTag,
       visualWorld,
+      cameraVerb: resolvedVerb,
+      lightingPreset: resolvedLighting,
       clipSlotIndex: visualTag === 'OMNI LIVE VIDEO' ? 0 : undefined,
       motionGraphic: sanitizedMg,
       editorialTheme: {

@@ -25,9 +25,21 @@ import {
 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {
+  ShaderMount,
+  defaultObjectSizing,
+  defaultPatternSizing,
+  flutedGlassFragmentShader,
+  getShaderColorFromString,
+  liquidMetalFragmentShader,
+  paperTextureFragmentShader,
+} from '@paper-design/shaders';
 import {
   ASPECT_RATIO_DIMENSIONS,
+  DIRECTIONAL_LIGHTING_PRESETS,
   type ShaderPreset,
+  type ShutterAnglePreset,
   type TrailerProject,
 } from '../types/trailer';
 import {
@@ -45,6 +57,21 @@ import {
   paintKineticTypographyOverlay,
 } from './uiTexturePainter';
 import { matchScreenshotByFeatureTag } from './workspaceStore';
+import {
+  CAMERA_VERB_SPECS,
+  isValidCameraVerb,
+  resolveDirectionalLightingPreset,
+} from './visualDirection';
+
+/**
+ * Apache-2.0 @paper-design/shaders catalog wired into the Three.js motion stage
+ * for tactile fluted glass, organic paper grain, and liquid-metal accents.
+ */
+export const PAPER_DESIGN_SHADER_CATALOG = {
+  fluted_glass: flutedGlassFragmentShader,
+  paper_grain: paperTextureFragmentShader,
+  liquid_metal: liquidMetalFragmentShader,
+} as const;
 
 const SHADER_PRESET_INDEX: Record<ShaderPreset, number> = {
   mesh_gradient: 0,
@@ -174,7 +201,7 @@ export class ThreeMotionStageEngine {
   private camera!: THREE.PerspectiveCamera;
   private envRT: THREE.RenderTarget | null = null;
 
-  // TSL Backdrop Uniforms (driven deterministically by frame timestamp — never wall-clock)
+  // TSL Backdrop & Velocity-Blur Uniforms (driven deterministically by frame index — never wall-clock)
   private uTime = uniform(0);
   private uPreset = uniform(5);
   private uAspect = uniform(0.5625);
@@ -182,8 +209,34 @@ export class ThreeMotionStageEngine {
   private uAccent = uniform(new THREE.Color('#38BDF8'));
   private uBg = uniform(new THREE.Color('#07111A'));
   private uBrightStage = uniform(0);
+  private uVelocity = uniform(new THREE.Vector2(0, 0));
+  private uShutterStrength = uniform(0.5);
+  private shutterAngleDeg: ShutterAnglePreset = 180;
+  private prevMotionSample: { frameIndex: number; sceneId: string; x: number; y: number; z: number } | null = null;
 
   private backdropMesh!: THREE.Mesh;
+  private liquidMetalAccentMesh: THREE.Mesh | null = null;
+  private paperShaderMount: ShaderMount | null = null;
+  private paperShaderHost: HTMLDivElement | null = null;
+  private paperShaderTexture: THREE.CanvasTexture | null = null;
+  private paperShaderKind: 'fluted_glass' | 'paper_grain' | 'liquid_metal' | null = null;
+
+  // Free Orbit inspection controls (OrbitControls paused inspection + clean deterministic restore)
+  private orbitControls: OrbitControls | null = null;
+  private freeOrbitEnabled = false;
+  private freeOrbitRafId = 0;
+  private savedTimelineCamera: {
+    position: THREE.Vector3;
+    rotation: THREE.Euler;
+    fov: number;
+    deviceVisible: boolean;
+  } | null = null;
+  private lastRenderArgs: {
+    frameIndex: number;
+    project: TrailerProject;
+    imageCache: Map<string, HTMLImageElement>;
+    videoCache?: Map<string, HTMLVideoElement>;
+  } | null = null;
 
   // Composite 6-part 3D Bezel-less Glass Device Rig
   private deviceGroup!: THREE.Group;
@@ -217,7 +270,10 @@ export class ThreeMotionStageEngine {
   private lastHudKey = '';
   private lastScreenPaintKey = '';
 
+  private hemiLight!: THREE.HemisphereLight;
+  private warmKeyLight!: THREE.DirectionalLight;
   private accentRimLight!: THREE.PointLight;
+  private activeBackendLabel: 'WebGPU' | 'WebGL2' = 'WebGL2';
   private width = 1080;
   private height = 1920;
 
@@ -264,41 +320,71 @@ export class ThreeMotionStageEngine {
     this.canvas.width = width;
     this.canvas.height = height;
 
-    const renderer = new THREE.WebGPURenderer({
-      canvas: this.canvas,
-      // Mobile Memory Guard: disable MSAA multi-sample buffers during 1080p export & on constrained devices so VRAM stays < 120 MB
-      antialias: !this.isSoftwareGl && !this.isMobileMemoryGuard && !this.isExportStage,
-      alpha: false,
-      forceWebGL: this.forceWebGlBackend,
-      powerPreference: 'high-performance',
-    });
+    let useForceWebGl = this.forceWebGlBackend;
+    const createRendererInstance = (forceWebGL: boolean) =>
+      new THREE.WebGPURenderer({
+        canvas: this.canvas,
+        // Mobile Memory Guard: disable MSAA multi-sample buffers during 1080p export & on constrained devices so VRAM stays < 120 MB
+        antialias: !this.isSoftwareGl && !this.isMobileMemoryGuard && !this.isExportStage,
+        alpha: false,
+        forceWebGL,
+        powerPreference: 'high-performance',
+      });
+
+    let renderer = createRendererInstance(useForceWebGl);
+
+    const attachDeviceLostHandler = (r: THREE.WebGPURenderer) => {
+      const internal = r as unknown as {
+        onDeviceLost?: (info: { reason?: string | null; message?: string }) => void;
+      };
+      internal.onDeviceLost = () => {
+        if (this.disposed || this.pageUnloading) return;
+        this.dispose(true);
+        this.onUnexpectedDeviceLost?.();
+      };
+    };
+    attachDeviceLostHandler(renderer);
+
+    try {
+      await renderer.init();
+      this.activeBackendLabel = useForceWebGl ? 'WebGL2' : 'WebGPU';
+    } catch {
+      // Automatic WebGPU -> WebGL2 fallback when WebGPU adapter/device is unavailable
+      if (!useForceWebGl && !this.disposed && !this.pageUnloading) {
+        try {
+          renderer.dispose();
+        } catch {
+          // Ignore failed WebGPU renderer cleanup
+        }
+        useForceWebGl = true;
+        renderer = createRendererInstance(true);
+        attachDeviceLostHandler(renderer);
+        try {
+          await renderer.init();
+          this.activeBackendLabel = 'WebGL2';
+        } catch {
+          if (!this.disposed && !this.pageUnloading) {
+            this.dispose(true);
+            this.onUnexpectedDeviceLost?.();
+          }
+          return;
+        }
+      } else {
+        if (!this.disposed && !this.pageUnloading) {
+          this.dispose(true);
+          this.onUnexpectedDeviceLost?.();
+        }
+        return;
+      }
+    }
 
     const internalRenderer = renderer as unknown as {
-      onDeviceLost?: (info: { reason?: string | null; message?: string }) => void;
       backend?: {
         device?: {
           popErrorScope?: () => Promise<unknown>;
         };
       };
     };
-
-    internalRenderer.onDeviceLost = () => {
-      if (this.disposed || this.pageUnloading) {
-        return;
-      }
-      this.dispose(true);
-      this.onUnexpectedDeviceLost?.();
-    };
-
-    try {
-      await renderer.init();
-    } catch {
-      if (!this.disposed && !this.pageUnloading) {
-        this.dispose(true);
-        this.onUnexpectedDeviceLost?.();
-      }
-      return;
-    }
 
     // Prevent unhandled OperationError rejections when Dawn/WebGPU drops an instance while Three.js
     // has fire-and-forget synchronous pipeline validation popErrorScope() promises in flight.
@@ -323,7 +409,7 @@ export class ThreeMotionStageEngine {
 
     // Main 3D Scene & PerspectiveCamera
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 60);
+    this.camera = new THREE.PerspectiveCamera(47, width / height, 0.1, 60);
     this.camera.position.set(0, 0, 6.2);
     this.scene.add(this.camera);
 
@@ -335,19 +421,20 @@ export class ThreeMotionStageEngine {
       pmrem.dispose();
     }
 
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x090d16, 0.85);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x090d16, 0.85);
+    this.scene.add(this.hemiLight);
 
-    const warmKeyLight = new THREE.DirectionalLight(0xfff4e6, 2.2);
-    warmKeyLight.position.set(3.6, 4.8, 5.2);
-    this.scene.add(warmKeyLight);
+    this.warmKeyLight = new THREE.DirectionalLight(0xfff4e6, 2.2);
+    this.warmKeyLight.position.set(3.6, 4.8, 5.2);
+    this.scene.add(this.warmKeyLight);
 
     this.accentRimLight = new THREE.PointLight(0x38bdf8, 2.6, 16);
     this.accentRimLight.position.set(-3.4, -2.2, 3.2);
     this.scene.add(this.accentRimLight);
 
-    // 1. Tactile TSL Procedural Backdrop Plane
+    // 1. Tactile TSL Procedural Backdrop Plane + @paper-design/shaders accent plane (desktop GPU only)
     this.buildTslBackdrop();
+    this.initPaperDesignAccentLayer();
 
     // 2. High-DPI Screen CanvasTexture & Composite 6-Part 3D Glass Device Rig
     const initScreenDims = this.getTargetScreenCanvasSize('landscape');
@@ -422,10 +509,10 @@ export class ThreeMotionStageEngine {
     this.updateDirectHudScale(width, height);
     this.camera.add(this.directHudMesh);
 
-    // 4. Hardware WebGPU Unified Single-Pass TSL RenderPipeline (Selective MRT Emissive Bloom + Crisp Untonemapped HUD)
-    // Enabled only on the primary WebGPU live stage so BloomNode's internal shared QuadMesh
-    // never collides with secondary offscreen WebCodecs export renderers.
-    if (!this.forceWebGlBackend) {
+    // 4. Hardware WebGPU Unified Single-Pass TSL RenderPipeline
+    //    (Selective MRT Emissive Bloom + Configurable 180deg/240deg Directional Shutter Velocity Blur + Crisp Untonemapped HUD)
+    //    Safely bypassed on low-RAM / Mobile Safe Mode / Software-WebGL devices to keep VRAM minimal.
+    if (this.activeBackendLabel === 'WebGPU' && !this.isMobileMemoryGuard && !this.isSoftwareGl && !this.isExportStage) {
       try {
         const pipeline = new THREE.RenderPipeline(renderer);
         const scenePass = pass(this.scene, this.camera);
@@ -441,12 +528,24 @@ export class ThreeMotionStageEngine {
         const bloomNode = bloom(emissiveTex, 0.65, 0.42, 0.0);
         this.bloomNode = bloomNode;
 
+        // 5-tap directional shutter velocity-blur post pass (180deg = 0.5x frame blur, 240deg = 0.67x)
+        const velocityBlurred3D = Fn(() => {
+          const baseUv = uv();
+          const vel = this.uVelocity.mul(this.uShutterStrength);
+          const s0 = colorTex.sample(tslClamp(baseUv.sub(vel.mul(0.8)), 0.002, 0.998)).rgb;
+          const s1 = colorTex.sample(tslClamp(baseUv.sub(vel.mul(0.4)), 0.002, 0.998)).rgb;
+          const s2 = colorTex.sample(baseUv).rgb;
+          const s3 = colorTex.sample(tslClamp(baseUv.add(vel.mul(0.4)), 0.002, 0.998)).rgb;
+          const s4 = colorTex.sample(tslClamp(baseUv.add(vel.mul(0.8)), 0.002, 0.998)).rgb;
+          const avg = s0.add(s1).add(s2.mul(2.0)).add(s3).add(s4).mul(1 / 6);
+          return vec4(avg.add(bloomNode.rgb), float(1.0));
+        })();
+
         const hudPass = pass(this.hudScene, this.hudCamera);
         const hudOut = hudPass.getTextureNode('output');
 
-        const composite3DLinear = vec4(colorTex.add(bloomNode).rgb, float(1.0));
         const toneMapped3D = renderOutput(
-          composite3DLinear,
+          velocityBlurred3D,
           THREE.ACESFilmicToneMapping,
           THREE.SRGBColorSpace
         );
@@ -604,6 +703,247 @@ export class ThreeMotionStageEngine {
     this.backdropMesh = new THREE.Mesh(geo, mat);
     this.backdropMesh.position.z = -6.5;
     this.scene.add(this.backdropMesh);
+  }
+
+  /**
+   * Mounts a deterministic, zero-RAF `@paper-design/shaders` offscreen texture plane
+   * (liquid-metal / paper-grain / fluted-glass) on unconstrained desktop GPUs, with safe
+   * zero-extra-context bypass on Mobile Safe Mode, software WebGL, or offline export.
+   */
+  private initPaperDesignAccentLayer(): void {
+    if (
+      typeof document === 'undefined' ||
+      this.isSoftwareGl ||
+      this.isMobileMemoryGuard ||
+      this.isExportStage
+    ) {
+      return;
+    }
+    try {
+      const host = document.createElement('div');
+      host.style.position = 'fixed';
+      host.style.left = '-9999px';
+      host.style.top = '-9999px';
+      host.style.width = '256px';
+      host.style.height = '256px';
+      host.style.pointerEvents = 'none';
+      host.style.opacity = '0';
+      document.body.appendChild(host);
+      this.paperShaderHost = host;
+
+      const mount = new ShaderMount(
+        host,
+        PAPER_DESIGN_SHADER_CATALOG.liquid_metal,
+        {
+          u_fit: 2,
+          u_scale: defaultObjectSizing.scale,
+          u_rotation: defaultObjectSizing.rotation,
+          u_originX: defaultObjectSizing.originX,
+          u_originY: defaultObjectSizing.originY,
+          u_offsetX: defaultObjectSizing.offsetX,
+          u_offsetY: defaultObjectSizing.offsetY,
+          u_worldWidth: defaultObjectSizing.worldWidth,
+          u_worldHeight: defaultObjectSizing.worldHeight,
+          u_colorBack: getShaderColorFromString('#070B14'),
+          u_colorTint: getShaderColorFromString('#38BDF8'),
+          u_repetition: 2.6,
+          u_softness: 0.35,
+          u_shiftRed: 0.25,
+          u_shiftBlue: 0.35,
+          u_distortion: 0.14,
+          u_contour: 0.45,
+          u_angle: 35,
+          u_shape: 1,
+          u_isImage: false,
+        },
+        { preserveDrawingBuffer: true, alpha: true, antialias: false },
+        0,
+        0,
+        1,
+        256 * 256
+      );
+      this.paperShaderMount = mount;
+      this.paperShaderKind = 'liquid_metal';
+
+      const tex = new THREE.CanvasTexture(mount.canvasElement);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      this.paperShaderTexture = tex;
+
+      const accentGeo = new THREE.PlaneGeometry(5.6, 5.6);
+      const accentMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.liquidMetalAccentMesh = new THREE.Mesh(accentGeo, accentMat);
+      this.liquidMetalAccentMesh.position.set(0, 0, -4.4);
+      this.scene.add(this.liquidMetalAccentMesh);
+    } catch {
+      this.disposePaperShaderResources();
+    }
+  }
+
+  private disposePaperShaderResources(): void {
+    try {
+      this.paperShaderMount?.dispose();
+    } catch {
+      // Ignore shader cleanup error
+    }
+    this.paperShaderMount = null;
+    this.paperShaderKind = null;
+    if (this.paperShaderHost?.parentElement) {
+      this.paperShaderHost.parentElement.removeChild(this.paperShaderHost);
+    }
+    this.paperShaderHost = null;
+    this.paperShaderTexture?.dispose();
+    this.paperShaderTexture = null;
+    if (this.liquidMetalAccentMesh) {
+      this.scene?.remove(this.liquidMetalAccentMesh);
+      this.liquidMetalAccentMesh.geometry?.dispose();
+      (this.liquidMetalAccentMesh.material as THREE.Material | undefined)?.dispose();
+      this.liquidMetalAccentMesh = null;
+    }
+  }
+
+  public getBackendLabel(): 'WebGPU' | 'WebGL2' {
+    return this.activeBackendLabel;
+  }
+
+  public getShutterAngle(): ShutterAnglePreset {
+    return this.shutterAngleDeg;
+  }
+
+  public setShutterAngle(angle: ShutterAnglePreset): void {
+    this.shutterAngleDeg = angle;
+    this.uShutterStrength.value = angle === 240 ? 0.67 : angle === 180 ? 0.5 : 0;
+  }
+
+  public isFreeOrbitEnabled(): boolean {
+    return this.freeOrbitEnabled;
+  }
+
+  /**
+   * "Free Orbit" 3D Inspection Toggle:
+   * Detaches the deterministic timeline camera so the user can orbit/zoom around the 3D scene
+   * to verify depth layers, bezel reflections, and lighting. Toggling OFF restores the exact
+   * deterministic timeline camera & re-renders the active frame cleanly.
+   */
+  public setFreeOrbitEnabled(enabled: boolean): void {
+    if (this.disposed || !this.camera || !this.renderer) return;
+    if (enabled === this.freeOrbitEnabled) return;
+
+    if (enabled) {
+      this.freeOrbitEnabled = true;
+      this.savedTimelineCamera = {
+        position: this.camera.position.clone(),
+        rotation: this.camera.rotation.clone(),
+        fov: this.camera.fov,
+        deviceVisible: this.deviceGroup ? this.deviceGroup.visible : false,
+      };
+
+      // Ensure 3D device depth layers & backdrop are clearly inspectable during Free Orbit
+      if (this.deviceGroup) {
+        const wasHidden = !this.deviceGroup.visible;
+        this.deviceGroup.visible = true;
+        if (wasHidden && this.lastRenderArgs) {
+          const { frameIndex, project, imageCache } = this.lastRenderArgs;
+          const desiredMode: 'portrait' | 'landscape' =
+            project.format.aspectRatio === '9:16' ? 'portrait' : 'landscape';
+          if (desiredMode !== this.currentDeviceMode) {
+            this.buildCompositeDeviceRig(desiredMode);
+            const screenDims = this.getTargetScreenCanvasSize(desiredMode);
+            this.screenCanvas.width = screenDims.width;
+            this.screenCanvas.height = screenDims.height;
+            this.screenTexture.dispose();
+            this.screenTexture = new THREE.CanvasTexture(this.screenCanvas);
+            this.screenTexture.colorSpace = THREE.SRGBColorSpace;
+            this.screenTexture.generateMipmaps = false;
+            this.screenTexture.minFilter = THREE.LinearFilter;
+            this.screenTexture.magFilter = THREE.LinearFilter;
+            (this.screenMesh.material as THREE.MeshBasicMaterial).map = this.screenTexture;
+          }
+          const resolved = resolveSceneAtFrame(
+            frameIndex,
+            project.scenes,
+            project.format.bpm,
+            project.format.fps
+          );
+          if (resolved.activeScene.uiSimulation.type === 'none' && this.hudCanvas) {
+            this.screenCtx.fillStyle = project.brand.backgroundHex || '#0A1128';
+            this.screenCtx.fillRect(0, 0, this.screenCanvas.width, this.screenCanvas.height);
+            this.screenCtx.drawImage(
+              this.hudCanvas,
+              0,
+              0,
+              this.screenCanvas.width,
+              this.screenCanvas.height
+            );
+          } else {
+            paintDeviceScreenCanvas(
+              this.screenCtx,
+              this.screenCanvas.width,
+              this.screenCanvas.height,
+              resolved.activeScene,
+              resolved,
+              project,
+              imageCache
+            );
+          }
+          this.screenTexture.needsUpdate = true;
+          this.deviceGroup.scale.setScalar(desiredMode === 'portrait' ? 0.72 : 0.86);
+          this.deviceGroup.position.set(0, -0.06, 0);
+          this.deviceGroup.rotation.set(-0.08, 0.24, 0);
+        }
+      }
+      if (this.directHudMesh) {
+        this.directHudMesh.visible = false;
+      }
+
+      const controls = new OrbitControls(this.camera, this.canvas);
+      controls.enableDamping = false;
+      controls.minDistance = 2.4;
+      controls.maxDistance = 12.5;
+      controls.target.set(0, -0.06, 0);
+      controls.update();
+      const renderOrbit = () => {
+        if (!this.freeOrbitEnabled || this.disposed || !this.renderer) return;
+        if (this.directHudMesh) this.directHudMesh.visible = false;
+        this.renderer.render(this.scene, this.camera);
+      };
+      controls.addEventListener('change', renderOrbit);
+      this.orbitControls = controls;
+      renderOrbit();
+    } else {
+      this.freeOrbitEnabled = false;
+      if (this.freeOrbitRafId) {
+        cancelAnimationFrame(this.freeOrbitRafId);
+        this.freeOrbitRafId = 0;
+      }
+      if (this.orbitControls) {
+        this.orbitControls.dispose();
+        this.orbitControls = null;
+      }
+      if (this.savedTimelineCamera) {
+        this.camera.position.copy(this.savedTimelineCamera.position);
+        this.camera.rotation.copy(this.savedTimelineCamera.rotation);
+        this.camera.fov = this.savedTimelineCamera.fov;
+        this.camera.updateProjectionMatrix();
+        this.updateDirectHudScale(this.width, this.height);
+        if (this.deviceGroup) {
+          this.deviceGroup.visible = this.savedTimelineCamera.deviceVisible;
+        }
+        this.savedTimelineCamera = null;
+      }
+      if (this.lastRenderArgs) {
+        const { frameIndex, project, imageCache, videoCache } = this.lastRenderArgs;
+        void this.renderFrameAt(frameIndex, project, imageCache, videoCache).catch(() => {});
+      }
+    }
   }
 
   private getTargetScreenCanvasSize(mode: 'portrait' | 'landscape'): { width: number; height: number } {
@@ -933,7 +1273,14 @@ export class ThreeMotionStageEngine {
       }
     }
 
-    // 1. Update TSL Backdrop Uniforms deterministically from globalTimeSec
+    if (this.freeOrbitEnabled) {
+      // Keep user's interactive Free Orbit inspection camera undisturbed while toggled on
+      this.lastRenderArgs = { frameIndex, project, imageCache, videoCache };
+      return;
+    }
+    this.lastRenderArgs = { frameIndex, project, imageCache, videoCache };
+
+    // 1. Update TSL Backdrop, @paper-design/shaders & StyleBible Lighting Uniforms deterministically
     this.uTime.value = globalTimeSec;
     this.uPreset.value = SHADER_PRESET_INDEX[activeScene.shaderPreset] ?? 5;
     this.uAspect.value = renderW / renderH;
@@ -946,9 +1293,62 @@ export class ThreeMotionStageEngine {
     this.uBrightStage.value = isBrightCollageStage ? 1 : 0;
     this.uBg.value.set(isBrightCollageStage ? '#F8FAFC' : brand.backgroundHex);
 
-    this.accentRimLight.color.set(brand.accentHex);
+    // Apply 6-Preset Directional Lighting Rig from Scene or Workspace Style Bible
+    const lightingKey = resolveDirectionalLightingPreset(
+      activeScene.lightingPreset || project.styleBible?.lightingPreset,
+      project.visualDirection
+    );
+    const lightPreset = DIRECTIONAL_LIGHTING_PRESETS[lightingKey];
+    if (this.hemiLight) {
+      this.hemiLight.color.set(lightPreset.hemiSky);
+      this.hemiLight.groundColor.set(lightPreset.hemiGround);
+      this.hemiLight.intensity = lightPreset.hemiIntensity;
+    }
+    if (this.warmKeyLight) {
+      this.warmKeyLight.color.set(lightPreset.keyColor);
+      this.warmKeyLight.intensity = lightPreset.keyIntensity;
+      this.warmKeyLight.position.set(...lightPreset.keyPos);
+    }
+    this.accentRimLight.color.set(
+      lightingKey === 'golden_rim_right' ? lightPreset.rimColor : brand.accentHex
+    );
+    this.accentRimLight.intensity = lightPreset.rimIntensity;
+    this.accentRimLight.position.set(...lightPreset.rimPos);
     this.rimEmissiveMat.color.set(brand.primaryHex);
     this.rimEmissiveMat.emissive?.set?.(brand.primaryHex);
+
+    // Deterministic @paper-design/shaders frame scrub (zero RAF, exact globalTimeSec * 1000 ms)
+    if (this.paperShaderMount && this.paperShaderTexture && this.liquidMetalAccentMesh) {
+      const showLiquidAccent =
+        !isBrightCollageStage &&
+        (activeScene.shaderPreset === 'fluted_glass' ||
+          activeScene.shaderPreset === 'dark_aurora' ||
+          activeScene.shaderPreset === 'paper_grain');
+      this.liquidMetalAccentMesh.visible = showLiquidAccent;
+      if (showLiquidAccent) {
+        this.paperShaderMount.setUniforms({
+          u_fit: 2,
+          u_scale: defaultPatternSizing.scale,
+          u_rotation: defaultPatternSizing.rotation,
+          u_originX: defaultPatternSizing.originX,
+          u_originY: defaultPatternSizing.originY,
+          u_offsetX: defaultPatternSizing.offsetX,
+          u_offsetY: defaultPatternSizing.offsetY,
+          u_worldWidth: defaultPatternSizing.worldWidth,
+          u_worldHeight: defaultPatternSizing.worldHeight,
+          u_colorBack: getShaderColorFromString(brand.backgroundHex || '#070B14'),
+          u_colorTint: getShaderColorFromString(brand.accentHex || '#38BDF8'),
+        });
+        this.paperShaderMount.setFrame(Math.round(globalTimeSec * 1000));
+        this.paperShaderTexture.needsUpdate = true;
+      }
+    }
+
+    // Apply shutter angle from project format / StyleBible unless explicitly overridden
+    const effectiveShutter: ShutterAnglePreset =
+      project.format.shutterAngleDeg ?? project.styleBible?.shutterAngleDeg ?? this.shutterAngleDeg;
+    this.uShutterStrength.value =
+      effectiveShutter === 240 ? 0.67 : effectiveShutter === 180 ? 0.5 : 0;
 
     // 2. Mount the 3D frameless bezel ONLY when showcasing a REAL uploaded screenshot that strictly matches this feature!
     const matchedShot =
@@ -1129,19 +1529,62 @@ export class ThreeMotionStageEngine {
       }
     }
 
-    // 3. True 3D PerspectiveCamera Dolly + Zoom-Into-Detail + Continuous Organic Micro-Drift
+    // 3. True 3D PerspectiveCamera Dolly + StyleBible Lens FOV (84° Wide / 47° Normal / 29° Tele) + 22 Camera Verbs
+    const targetFov = project.styleBible?.lensFovDeg ?? 47;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+      this.updateDirectHudScale(renderW, renderH);
+    }
+
+    const activeRig =
+      activeScene.cameraVerb && isValidCameraVerb(activeScene.cameraVerb)
+        ? { ...CAMERA_VERB_SPECS[activeScene.cameraVerb].rig, ...activeScene.cameraRig }
+        : activeScene.cameraRig;
+
     const drift = cameraMicroDrift(globalTimeSec, sceneIndex);
-    const camZoom = lerp(activeScene.cameraRig.startZoom, activeScene.cameraRig.endZoom, progress);
+    const camZoom = lerp(activeRig.startZoom, activeRig.endZoom, progress);
     const detailDolly =
       show3dDevice && activeScene.zoomTarget?.enabled
         ? lerp(0, 0.65, smoothstep(0.18, 0.75, progress))
         : 0;
 
-    const baseZ = format.aspectRatio === '9:16' ? 6.4 : 5.5;
-    const targetZ = clamp(baseZ / Math.max(0.75, camZoom) - detailDolly + drift.driftZ, 3.1, 8.2);
+    // Compensate camera distance across 84°/47°/29° lenses so subject size stays framed cleanly while perspective shifts
+    const fovScaleComp =
+      Math.tan(THREE.MathUtils.degToRad(36 * 0.5)) /
+      Math.max(0.15, Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)));
+    const baseZ = (format.aspectRatio === '9:16' ? 6.4 : 5.5) * fovScaleComp;
+    const targetZ = clamp(
+      baseZ / Math.max(0.75, camZoom) - detailDolly + drift.driftZ,
+      2.2,
+      14.5
+    );
 
     this.camera.position.set(drift.driftX, drift.driftY, targetZ);
     this.camera.rotation.set(drift.pitchRad, drift.yawRad, 0);
+
+    // Compute deterministic frame-to-frame directional velocity vector for 180°/240° shutter blur pass
+    const curMotionX = this.deviceGroup.position.x + drift.driftX;
+    const curMotionY = this.deviceGroup.position.y + drift.driftY;
+    const curMotionZ = targetZ;
+    if (
+      this.prevMotionSample &&
+      this.prevMotionSample.sceneId === activeScene.id &&
+      Math.abs(frameIndex - this.prevMotionSample.frameIndex) === 1
+    ) {
+      const vx = clamp((curMotionX - this.prevMotionSample.x) * 0.24, -0.025, 0.025);
+      const vy = clamp((curMotionY - this.prevMotionSample.y) * 0.24, -0.025, 0.025);
+      this.uVelocity.value.set(vx, vy);
+    } else {
+      this.uVelocity.value.set(0, 0);
+    }
+    this.prevMotionSample = {
+      frameIndex,
+      sceneId: activeScene.id,
+      x: curMotionX,
+      y: curMotionY,
+      z: curMotionZ,
+    };
 
     // 4. Paint Razor-Sharp Word-Synced Kinetic Typography & Code-Driven Motion Graphics
     const hudKey = `${project.id}|${activeScene.id}|${project.visualDirection}|${project.contentMode}|${project.organicCommentKeyword ?? ''}|${world}|${localFrame}|${resolved.activeWordIndex}|${activeScene.displayText ?? ''}|${activeScene.kineticText.headline}|${renderW}x${renderH}|${brand.primaryHex}|${brand.accentHex}|${brand.logoUrl}|${activeScene.brollAssetId ?? ''}|${activeScene.metaphorAssetId ?? ''}`;
@@ -1265,6 +1708,17 @@ export class ThreeMotionStageEngine {
   private releaseGpuResources(): void {
     if (this.resourcesReleased) return;
     this.resourcesReleased = true;
+
+    this.freeOrbitEnabled = false;
+    if (this.freeOrbitRafId) {
+      cancelAnimationFrame(this.freeOrbitRafId);
+      this.freeOrbitRafId = 0;
+    }
+    if (this.orbitControls) {
+      this.orbitControls.dispose();
+      this.orbitControls = null;
+    }
+    this.disposePaperShaderResources();
 
     this.disposeDeviceGroupResources();
     if (this.backdropMesh) {

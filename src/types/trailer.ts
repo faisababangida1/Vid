@@ -177,6 +177,208 @@ export interface WorkspaceDefaultCTAs {
   directProductCta: string;
 }
 
+export type ShutterAnglePreset = 0 | 180 | 240;
+
+export type LensFovPreset = 84 | 47 | 29;
+
+export type DirectionalLightingPreset =
+  | 'studio_softbox_left'
+  | 'golden_rim_right'
+  | 'top_editorial_key'
+  | 'low_dramatic_under'
+  | 'backlit_halo_bloom'
+  | 'balanced_daylight_fill';
+
+export const CAMERA_VERBS = [
+  'dolly_push',
+  'dolly_pull',
+  'whip_zoom',
+  'orbit_drift',
+  'orbit_arc_left',
+  'orbit_arc_right',
+  'pedestal_reveal',
+  'pedestal_drop',
+  'handheld_micro_drift',
+  'truck_left',
+  'truck_right',
+  'tilt_up_hero',
+  'tilt_down_detail',
+  'dutch_tension',
+  'rack_focus_snap',
+  'crash_zoom_in',
+  'macro_ui_lock',
+  'parallax_glide',
+  'over_shoulder_lean',
+  'crane_rise',
+  'static_lockoff',
+  'breathe_hold',
+] as const;
+
+export type CameraVerb = (typeof CAMERA_VERBS)[number];
+
+export interface StyleBibleRule {
+  id: string;
+  polarity: 'M+' | 'M-';
+  rule: string;
+  createdAt: string;
+}
+
+export interface StyleBible {
+  cutPacingRule: string;
+  transitionBudget: string;
+  silenceDropMs: number;
+  lightingPreset: DirectionalLightingPreset;
+  lensFovDeg: LensFovPreset;
+  cameraFps: 30 | 60;
+  assetStepFps: 12 | 24 | 30;
+  shutterAngleDeg: ShutterAnglePreset;
+  learnedRules: StyleBibleRule[];
+}
+
+export interface PreFlightInterviewAnswers {
+  hookAngle: string;
+  targetMood: VisualDirectionMode;
+  focalProductMoment: string;
+  narratorPace: 'measured_warm' | 'crisp_modern' | 'rapid_kinetic';
+}
+
+export const DEFAULT_STYLE_BIBLE: StyleBible = {
+  cutPacingRule: '1.5s–2.5s micro-cuts · 10-frame median moves · 1.06→1.0 oversize landings',
+  transitionBudget: '95% hard_beat_cut · max 2 match_scale · max 1 whip_pan',
+  silenceDropMs: 180,
+  lightingPreset: 'studio_softbox_left',
+  lensFovDeg: 47,
+  cameraFps: 60,
+  assetStepFps: 24,
+  shutterAngleDeg: 180,
+  learnedRules: [
+    {
+      id: 'rule-default-1',
+      polarity: 'M+',
+      rule: 'Open Scene 1 on real moving human footage inside 0–3s with crisp 9:16 safe-zone typography.',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      id: 'rule-default-2',
+      polarity: 'M-',
+      rule: 'Never stack duplicate captions or expose internal workflow tags over video frames.',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
+};
+
+export const DIRECTIONAL_LIGHTING_PRESETS: Record<
+  DirectionalLightingPreset,
+  {
+    label: string;
+    shortLabel: string;
+    summary: string;
+    keyPos: [number, number, number];
+    keyColor: string;
+    keyIntensity: number;
+    rimPos: [number, number, number];
+    rimColor: string;
+    rimIntensity: number;
+    hemiSky: string;
+    hemiGround: string;
+    hemiIntensity: number;
+  }
+> = {
+  studio_softbox_left: {
+    label: 'Studio Softbox Left',
+    shortLabel: 'Softbox L',
+    summary: 'Clean 45° architectural softbox key from upper left with crisp cyan rim separation.',
+    keyPos: [-3.8, 4.4, 5.2],
+    keyColor: '#FFF7ED',
+    keyIntensity: 2.35,
+    rimPos: [3.8, -1.6, 3.4],
+    rimColor: '#38BDF8',
+    rimIntensity: 2.4,
+    hemiSky: '#BFDBFE',
+    hemiGround: '#090D16',
+    hemiIntensity: 0.9,
+  },
+  golden_rim_right: {
+    label: 'Golden Rim Right',
+    shortLabel: 'Golden Rim',
+    summary: 'Warm afternoon key from camera right with amber rim highlight and cool slate fill.',
+    keyPos: [4.2, 3.6, 4.6],
+    keyColor: '#FFE4B5',
+    keyIntensity: 2.5,
+    rimPos: [-3.6, 2.2, 2.8],
+    rimColor: '#F59E0B',
+    rimIntensity: 2.8,
+    hemiSky: '#FEF3C7',
+    hemiGround: '#0F172A',
+    hemiIntensity: 0.82,
+  },
+  top_editorial_key: {
+    label: 'Top Editorial Key',
+    shortLabel: 'Top Key',
+    summary: 'Overhead gallery spotlight sculpting crisp titanium bevels and dramatic contact shadow.',
+    keyPos: [0.4, 6.2, 3.8],
+    keyColor: '#F8FAFC',
+    keyIntensity: 2.6,
+    rimPos: [-2.8, -2.6, 3.0],
+    rimColor: '#60A5FA',
+    rimIntensity: 2.2,
+    hemiSky: '#E2E8F0',
+    hemiGround: '#070A12',
+    hemiIntensity: 0.72,
+  },
+  low_dramatic_under: {
+    label: 'Low Dramatic Under',
+    shortLabel: 'Low Drama',
+    summary: 'Tension-building low-angle bounce key with deep moody shadows for Act 1 hooks.',
+    keyPos: [-2.2, -3.6, 4.2],
+    keyColor: '#CBD5E1',
+    keyIntensity: 1.9,
+    rimPos: [3.6, 3.4, 2.4],
+    rimColor: '#10B981',
+    rimIntensity: 3.1,
+    hemiSky: '#64748B',
+    hemiGround: '#05080F',
+    hemiIntensity: 0.58,
+  },
+  backlit_halo_bloom: {
+    label: 'Backlit Halo Bloom',
+    shortLabel: 'Halo Backlit',
+    summary: 'High-contrast rear edge light carving a glowing halo silhouette around the 3D device.',
+    keyPos: [2.6, 3.2, 4.0],
+    keyColor: '#E0F2FE',
+    keyIntensity: 1.75,
+    rimPos: [0.0, 1.4, -2.4],
+    rimColor: '#38BDF8',
+    rimIntensity: 3.8,
+    hemiSky: '#93C5FD',
+    hemiGround: '#060A13',
+    hemiIntensity: 0.78,
+  },
+  balanced_daylight_fill: {
+    label: 'Balanced Daylight Fill',
+    shortLabel: 'Daylight',
+    summary: 'Bright airy commercial daylight balance tailored for clean light-mode UI reveals.',
+    keyPos: [3.2, 4.8, 5.8],
+    keyColor: '#FFFFFF',
+    keyIntensity: 2.45,
+    rimPos: [-3.4, 2.0, 4.0],
+    rimColor: '#E0F2FE',
+    rimIntensity: 2.1,
+    hemiSky: '#F8FAFC',
+    hemiGround: '#1E293B',
+    hemiIntensity: 1.15,
+  },
+};
+
+export const LENS_FOV_PRESETS: Record<
+  LensFovPreset,
+  { label: string; mmEquivalent: string; summary: string }
+> = {
+  84: { label: '84° Wide', mmEquivalent: '24mm Wide', summary: 'Dynamic spatial energy and bold depth exaggeration.' },
+  47: { label: '47° Normal', mmEquivalent: '50mm Natural', summary: 'True-to-eye human commercial framing with clean perspective.' },
+  29: { label: '29° Tele', mmEquivalent: '85mm Portrait', summary: 'Compressed luxury editorial optics for crisp product macro reveals.' },
+};
+
 export interface CompanyWorkspace {
   id: string;
   companyName: string;
@@ -203,6 +405,7 @@ export interface CompanyWorkspace {
   logoHasDarkContent?: boolean;
   taggedUIScreenshots: UploadedScreenshot[];
   defaultCTAs: WorkspaceDefaultCTAs;
+  styleBible?: StyleBible;
   updatedAt?: string;
 }
 
@@ -311,9 +514,108 @@ export interface SfxTrigger {
   offsetMs?: number;
 }
 
+export type SceneRenderMode = 'code_motion' | 'generative_footage' | 'hybrid_layered';
+
+export interface CompanyEntity {
+  id: string;
+  name: string;
+  industry: string;
+  defaultRegion: string;
+  createdAt: string;
+}
+
+export interface SubBrandEntity {
+  id: string;
+  companyId: string;
+  name: string;
+  voiceTone: string;
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  backgroundHex: string;
+  fontVibe: FontVibe;
+  logoUrl: string;
+  cleanedLogoDataUrl?: string;
+  logoHasDarkContent?: boolean;
+}
+
+export interface ProductEntity {
+  id: string;
+  companyId: string;
+  subBrandId: string;
+  workspaceId?: string;
+  name: string;
+  spokenPronunciation?: string;
+  domain: string;
+  url: string;
+  tagline: string;
+  audienceProfile: string;
+  visualCastingAndSetting: string;
+  corePainPoints: string[];
+  connectedFeaturesList: WorkspaceFeaturePillar[];
+  realBenefits: string[];
+  forbiddenClaims: string[];
+  assets: UploadedScreenshot[];
+  defaultCTAs: WorkspaceDefaultCTAs;
+  styleBible: StyleBible;
+  updatedAt: string;
+}
+
+export interface TasteMemoryItem {
+  id: string;
+  companyId: string;
+  subBrandId: string;
+  productId: string;
+  polarity: 'M+' | 'M-';
+  lesson: string;
+  source: 'director_feedback' | 'vlm_critique' | 'trend_radar' | 'seed';
+  embedding?: number[];
+  createdAt: string;
+}
+
+export interface VaultHierarchy {
+  activeCompanyId: string;
+  activeSubBrandId: string;
+  activeProductId: string;
+  companies: CompanyEntity[];
+  subBrands: SubBrandEntity[];
+  products: ProductEntity[];
+  tasteMemory: TasteMemoryItem[];
+}
+
+export interface TrendItem {
+  id: string;
+  platform: 'tiktok' | 'instagram_reels' | 'youtube_shorts';
+  title: string;
+  hookText: string;
+  url: string;
+  viewsLabel: string;
+  engagementRate: string;
+  avgCutSec: number;
+  dominantRenderMode: SceneRenderMode;
+  nicheTag: string;
+  source: 'nimble_live' | 'niche_benchmark';
+}
+
+export interface DistilledTrendStyle {
+  sourceUrl: string;
+  platform: string;
+  avgCutSec: number;
+  silenceDropMs: number;
+  transitionBudget: string;
+  recommendedLighting: DirectionalLightingPreset;
+  recommendedFov: LensFovPreset;
+  hookFormula: string;
+  retentionRules: Array<{ polarity: 'M+' | 'M-'; rule: string }>;
+  keyframeStripUrl?: string;
+  extractorEngine: 'e2b_sandbox' | 'local_analyzer';
+}
+
 export interface DirectorScene {
   id: string;
   sceneType: SceneType;
+  /** Per-beat intelligent routing mode: 3D code motion, Runware/Omni generative footage, or layered hybrid */
+  renderMode?: SceneRenderMode;
   visualWorld?: SceneVisualWorld;
   visualTag?: HybridVisualTag;
   editorialTheme?: EditorialSceneTheme;
@@ -325,7 +627,7 @@ export interface DirectorScene {
   isSoftBrandMention?: boolean;
   /** Concise 2-5 word stock B-roll search query matched to narration */
   brollQuery?: string;
-  /** Bespoke cinematic Omni 1.2 Flash video generation prompt matched to narration */
+  /** Bespoke cinematic Omni 1.2 Flash / Runware video generation prompt matched to narration */
   brollPrompt?: string;
   /** Key into project.brollVideos when a real MP4 B-roll clip is attached */
   brollAssetId?: string;
@@ -348,6 +650,8 @@ export interface DirectorScene {
   zoomTarget?: ZoomTargetSpec;
   transitionIn: TransitionType;
   shaderPreset: ShaderPreset;
+  cameraVerb?: CameraVerb;
+  lightingPreset?: DirectionalLightingPreset;
   cameraRig: CameraRig;
   uiSimulation: UiSimulationSpec;
   cursorPath: CursorPath;
@@ -364,6 +668,7 @@ export interface TrailerFormatConfig {
   fps: 60 | 30;
   bpm: 118 | 124;
   storyArc: StoryArcPreset;
+  shutterAngleDeg?: ShutterAnglePreset;
 }
 
 export interface VoiceoverClipMap {
@@ -463,6 +768,7 @@ export interface TrailerProject {
   voQuotaNotice?: string | null;
   vlmCritiqueSummary?: string | null;
   geometryAuditSummary?: string | null;
+  styleBible?: StyleBible;
 }
 
 export type ContentMixCategory = 'empathy_60' | 'awe_25' | 'contrarian_15';
