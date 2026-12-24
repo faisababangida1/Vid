@@ -1,0 +1,522 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  SkipBack,
+  ChevronLeft,
+  ChevronRight,
+  Repeat,
+  Volume2,
+  VolumeX,
+  Film,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  VISUAL_DIRECTION_CONFIG,
+  type TrailerProject,
+} from '../types/trailer';
+import {
+  formatTimecode,
+  getTotalDurationSec,
+  getTotalFrames,
+  resolveSceneAtFrame,
+} from '../engine/timeline';
+import {
+  resolveLivePreviewDimensions,
+  ThreeMotionStageEngine,
+} from '../engine/threeMotionStage';
+import type { LiveStudioAudioController } from '../engine/audioEngine';
+import { ConversationalDirectorBar } from './ConversationalDirectorBar';
+
+interface MotionStageProps {
+  project: TrailerProject;
+  currentFrame: number;
+  isPlaying: boolean;
+  isLooping: boolean;
+  isMuted: boolean;
+  isExportSuspended?: boolean;
+  mobileSafeMode?: boolean;
+  imageCache: Map<string, HTMLImageElement>;
+  imageCacheVersion: number;
+  videoCache: Map<string, HTMLVideoElement>;
+  videoCacheVersion: number;
+  audioController: LiveStudioAudioController;
+  stageEngineRef: React.MutableRefObject<ThreeMotionStageEngine | null>;
+  onFrameChange: (frame: number) => void;
+  onTogglePlay: () => void;
+  onStopPlay: () => void;
+  onToggleLoop: () => void;
+  onToggleMute: () => void;
+  onApplyDirectorPrompt: (prompt: string) => Promise<void>;
+  isApplyingPatch: boolean;
+  lastPatchSummary: string | null;
+}
+
+export const MotionStage: React.FC<MotionStageProps> = ({
+  project,
+  currentFrame,
+  isPlaying,
+  isLooping,
+  isMuted,
+  isExportSuspended = false,
+  mobileSafeMode = true,
+  imageCache,
+  imageCacheVersion,
+  videoCache,
+  videoCacheVersion,
+  audioController,
+  stageEngineRef,
+  onFrameChange,
+  onTogglePlay,
+  onStopPlay,
+  onToggleLoop,
+  onToggleMute,
+  onApplyDirectorPrompt,
+  isApplyingPatch,
+  lastPatchSummary,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
+  const loopRef = useRef(isLooping);
+  loopRef.current = isLooping;
+
+  const mutedRef = useRef(isMuted);
+  mutedRef.current = isMuted;
+
+  const currentFrameRef = useRef(currentFrame);
+  currentFrameRef.current = currentFrame;
+
+  const [recoveryEpoch, setRecoveryEpoch] = useState(0);
+  const preferWebGlFallbackRef = useRef(false);
+
+  // Mount Three.js WebGPU / TSL Motion Stage once per canvas lifecycle.
+  // Single-Context Export Guard: completely disposes & releases GPU textures while `isExportSuspended` is true,
+  // then cleanly remounts & restores the current frame once export finishes!
+  useEffect(() => {
+    if (isExportSuspended) {
+      if (stageEngineRef.current) {
+        stageEngineRef.current.dispose(true);
+        stageEngineRef.current = null;
+      }
+      return;
+    }
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let active = true;
+
+    const engine = new ThreeMotionStageEngine(canvas, {
+      // Mobile Safe Mode: always use single-pass WebGL2 capped at 540px short edge (DPR = 1), zero RoomEnvironment/MSAA/MRT bloom!
+      preferWebGL2: mobileSafeMode || preferWebGlFallbackRef.current,
+      isMobileMemoryGuard: mobileSafeMode,
+      maxShortEdgePx: 540,
+      onUnexpectedDeviceLost: () => {
+        if (!active || preferWebGlFallbackRef.current) return;
+        preferWebGlFallbackRef.current = true;
+        setRecoveryEpoch((epoch) => epoch + 1);
+      },
+    });
+    stageEngineRef.current = engine;
+
+    const previewDims = resolveLivePreviewDimensions(projectRef.current.format.aspectRatio, 540);
+    void engine
+      .ensureInitialized(previewDims.width, previewDims.height)
+      .then(() => {
+        if (!active) return;
+        return engine.renderFrameAt(
+          currentFrameRef.current,
+          projectRef.current,
+          imageCache,
+          videoCache
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (stageEngineRef.current === engine) {
+        stageEngineRef.current = null;
+      }
+      engine.dispose(true);
+    };
+  }, [imageCache, videoCache, recoveryEpoch, isExportSuspended, mobileSafeMode, stageEngineRef]);
+
+  // On-demand deterministic GPU draw whenever paused or scrubbed
+  useEffect(() => {
+    if (isPlaying || isExportSuspended) return;
+    const engine = stageEngineRef.current;
+    if (!engine) return;
+    void engine.renderFrameAt(currentFrame, project, imageCache, videoCache).catch(() => {});
+  }, [
+    currentFrame,
+    project,
+    imageCache,
+    imageCacheVersion,
+    videoCache,
+    videoCacheVersion,
+    isPlaying,
+    isExportSuspended,
+    recoveryEpoch,
+    stageEngineRef,
+  ]);
+
+  // Drift-compensated playback loop with software-WebGL afterDraw pacing guard
+  useEffect(() => {
+    if (!isPlaying || isExportSuspended) {
+      audioController.stopPlayback();
+      return;
+    }
+
+    let rafId = 0;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+    let drawing = false;
+
+    const startFrame = currentFrameRef.current;
+    const fps = projectRef.current.format.fps;
+    const startSec = startFrame / fps;
+    let wallStartMs = performance.now();
+    let audioAnchorSec: number | null = null;
+    let lastReactSyncMs = 0;
+
+    const scheduleNextFrame = (cb: FrameRequestCallback) => {
+      const engine = stageEngineRef.current;
+      if (engine?.isSoftwareGl) {
+        timerId = setTimeout(() => {
+          if (!cancelled) rafId = requestAnimationFrame(cb);
+        }, 80);
+      } else {
+        rafId = requestAnimationFrame(cb);
+      }
+    };
+
+    const begin = async () => {
+      if (!mutedRef.current) {
+        try {
+          audioAnchorSec = await audioController.startPlayback(projectRef.current, startSec);
+        } catch {
+          audioAnchorSec = null;
+        }
+      }
+      wallStartMs = performance.now();
+
+      const tick = async (nowMs: number) => {
+        if (cancelled) return;
+        if (drawing) {
+          scheduleNextFrame(tick);
+          return;
+        }
+        drawing = true;
+
+        try {
+          const proj = projectRef.current;
+          const totalFrames = getTotalFrames(proj.scenes, proj.format.bpm, proj.format.fps);
+
+          let elapsedSec = (nowMs - wallStartMs) / 1000;
+          const ctxTime = audioController.getCurrentContextTime();
+          if (audioAnchorSec !== null && ctxTime !== null && !mutedRef.current) {
+            elapsedSec = Math.max(0, ctxTime - audioAnchorSec);
+          }
+
+          let nextFrame = startFrame + Math.floor(elapsedSec * proj.format.fps);
+
+          if (nextFrame >= totalFrames) {
+            if (loopRef.current) {
+              nextFrame = nextFrame % totalFrames;
+              wallStartMs = performance.now();
+              if (!mutedRef.current) {
+                audioController
+                  .startPlayback(proj, 0)
+                  .then((anc) => {
+                    audioAnchorSec = anc;
+                  })
+                  .catch(() => {});
+              }
+            } else {
+              const finalFrame = Math.max(0, totalFrames - 1);
+              const engine = stageEngineRef.current;
+              if (engine) {
+                await engine.renderFrameAt(finalFrame, proj, imageCache, videoCache);
+              }
+              onFrameChange(finalFrame);
+              onStopPlay();
+              return;
+            }
+          }
+
+          const engine = stageEngineRef.current;
+          if (engine) {
+            await engine.renderFrameAt(nextFrame, proj, imageCache, videoCache);
+          }
+
+          if (nowMs - lastReactSyncMs > 84) {
+            lastReactSyncMs = nowMs;
+            onFrameChange(nextFrame);
+          }
+        } finally {
+          drawing = false;
+        }
+
+        if (!cancelled) {
+          scheduleNextFrame(tick);
+        }
+      };
+
+      scheduleNextFrame(tick);
+    };
+
+    void begin();
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) clearTimeout(timerId);
+      audioController.stopPlayback();
+    };
+  }, [
+    isPlaying,
+    isExportSuspended,
+    audioController,
+    imageCache,
+    videoCache,
+    onFrameChange,
+    onStopPlay,
+    stageEngineRef,
+  ]);
+
+  // Spacebar play/pause keyboard shortcut when not typing in inputs
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isExportSuspended) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        onTogglePlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onTogglePlay, isExportSuspended]);
+
+  const previewDims = resolveLivePreviewDimensions(project.format.aspectRatio, 540);
+  const totalFrames = getTotalFrames(project.scenes, project.format.bpm, project.format.fps);
+  const totalDurationSec = getTotalDurationSec(project.scenes, project.format.bpm);
+  const resolved = resolveSceneAtFrame(
+    currentFrame,
+    project.scenes,
+    project.format.bpm,
+    project.format.fps
+  );
+
+  const stageAspectClass =
+    project.format.aspectRatio === '9:16'
+      ? 'aspect-[9/16] h-full max-h-[470px]'
+      : project.format.aspectRatio === '16:9'
+        ? 'aspect-[16/9] w-full max-w-[740px]'
+        : 'aspect-square h-full max-h-[450px]';
+
+  const directionLabel =
+    VISUAL_DIRECTION_CONFIG[project.visualDirection]?.label || 'Luxury Editorial';
+
+  return (
+    <section
+      aria-label="Three.js WebGPU motion film stage"
+      data-state={isExportSuspended ? 'export-suspended' : isPlaying ? 'playing' : 'paused'}
+      data-visual-direction={project.visualDirection}
+      data-preview-suspended={isExportSuspended ? 'true' : 'false'}
+      className="flex-1 min-w-0 bg-[#07080C] flex flex-col justify-between overflow-hidden"
+    >
+      {/* Top quiet unboxed metadata bar */}
+      <div className="px-4 sm:px-5 py-2 border-b border-[#181E2A] flex items-center justify-between gap-3 text-xs text-slate-400">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 truncate">
+          <span className="text-slate-200 font-medium truncate">{project.brand.productName}</span>
+          <span aria-hidden="true">·</span>
+          <span className="text-slate-300 shrink-0">{directionLabel}</span>
+          <span aria-hidden="true">·</span>
+          <span className="shrink-0">
+            Scene {String(resolved.sceneIndex + 1).padStart(2, '0')}/{project.scenes.length}
+          </span>
+          {project.mediaGenerationReport &&
+            project.mediaGenerationReport.omniRequested > 0 && (
+              <>
+                <span aria-hidden="true" className="hidden md:inline">
+                  ·
+                </span>
+                <span className="text-emerald-400 hidden md:inline shrink-0">
+                  Omni Video {project.mediaGenerationReport.omniGenerated}/
+                  {project.mediaGenerationReport.omniRequested}
+                </span>
+              </>
+            )}
+          {(project.lyriaMusicUrl || project.lyriaMusicBase64) && (
+            <>
+              <span aria-hidden="true" className="hidden md:inline">
+                ·
+              </span>
+              <span className="text-sky-400 hidden md:inline shrink-0">
+                {project.mediaGenerationReport?.lyriaModelUsed || 'Lyria 3.5'}
+              </span>
+            </>
+          )}
+          {(project.unifiedVoiceoverUrl || project.unifiedVoiceoverWavBase64) && (
+            <>
+              <span aria-hidden="true" className="hidden md:inline">
+                ·
+              </span>
+              <span className="text-emerald-400 hidden md:inline shrink-0">Word-Synced VO</span>
+            </>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {mobileSafeMode && (
+            <span
+              data-testid="mobile-safe-mode-badge"
+              className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/12 border border-emerald-500/30 text-[10px] font-medium text-emerald-300"
+            >
+              <ShieldCheck className="w-3 h-3" />
+              Mobile Safe Mode: Active
+            </span>
+          )}
+          <div className="font-mono tabular-nums text-[11px] sm:text-xs text-slate-400 shrink-0">
+            {previewDims.width}×{previewDims.height} preview · {totalDurationSec.toFixed(1)}s
+          </div>
+        </div>
+      </div>
+
+      {/* Centered Hybrid Cinema Canvas Viewport (Capped at 540px short edge, unmounted during Export) */}
+      <div className="flex-1 min-h-[250px] p-3.5 flex items-center justify-center overflow-hidden">
+        <div
+          className={`relative ${stageAspectClass} rounded-xl overflow-hidden border border-[#232B3B] shadow-2xl bg-[#05070B] flex items-center justify-center`}
+        >
+          {isExportSuspended ? (
+            <div className="p-6 text-center space-y-2">
+              <Film className="w-6 h-6 text-blue-400 mx-auto" />
+              <div className="text-xs font-semibold text-slate-200">
+                Single-Context Render Active
+              </div>
+              <p className="text-[11px] text-slate-400 max-w-[220px]">
+                Live preview canvas freed so 100% of device memory powers your MP4 export.
+              </p>
+            </div>
+          ) : (
+            <canvas
+              key={recoveryEpoch}
+              ref={canvasRef}
+              data-testid="motion-stage-canvas"
+              width={previewDims.width}
+              height={previewDims.height}
+              className="w-full h-full object-contain block"
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Studio NLE Transport Controls */}
+      <div className="px-4 sm:px-5 py-2 border-t border-[#181E2A] bg-[#0E121A] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isExportSuspended}
+            aria-label="Jump to frame zero"
+            onClick={() => {
+              if (isPlaying) onStopPlay();
+              onFrameChange(0);
+            }}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <SkipBack className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={isExportSuspended}
+            aria-label="Step back one frame"
+            onClick={() => {
+              if (isPlaying) onStopPlay();
+              onFrameChange(Math.max(0, currentFrame - 1));
+            }}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={isExportSuspended}
+            aria-label={isPlaying ? 'Pause trailer preview' : 'Play trailer preview'}
+            onClick={onTogglePlay}
+            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {isPlaying ? 'Pause' : 'Play'}
+          </button>
+          <button
+            type="button"
+            disabled={isExportSuspended}
+            aria-label="Step forward one frame"
+            onClick={() => {
+              if (isPlaying) onStopPlay();
+              onFrameChange(Math.min(totalFrames - 1, currentFrame + 1));
+            }}
+            className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-[#181D29] disabled:opacity-40 transition-colors cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tabular Timecode & Frame Counter */}
+        <div className="font-mono text-xs tabular-nums text-slate-300 flex items-center gap-2">
+          <span className="text-slate-100 font-semibold">
+            {formatTimecode(currentFrame, project.format.fps)}
+          </span>
+          <span className="text-slate-500">·</span>
+          <span>
+            {resolved.globalTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s
+          </span>
+          <span className="text-slate-500 hidden sm:inline">·</span>
+          <span className="hidden sm:inline">
+            Frame {currentFrame + 1}/{totalFrames}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Toggle playback loop"
+            aria-pressed={isLooping}
+            onClick={onToggleLoop}
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              isLooping
+                ? 'bg-blue-600/20 text-blue-400'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-[#181D29]'
+            }`}
+          >
+            <Repeat className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+            aria-pressed={isMuted}
+            onClick={onToggleMute}
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              isMuted
+                ? 'bg-amber-500/20 text-amber-400'
+                : 'text-slate-300 hover:text-white hover:bg-[#181D29]'
+            }`}
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* 1-Line Conversational Director Bar Directly Beneath the Player */}
+      <ConversationalDirectorBar
+        onApplyDirectorPrompt={onApplyDirectorPrompt}
+        isApplyingPatch={isApplyingPatch}
+        lastPatchSummary={lastPatchSummary}
+        hasScreenshots={project.brand.screenshots.length > 0}
+      />
+    </section>
+  );
+};

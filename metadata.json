@@ -1,0 +1,6 @@
+{
+  "name": "PulseCut Studio",
+  "description": "Studio-grade browser-native Code-to-Video SaaS Launch Trailer and Motion Graphics Engine featuring WebGL2 procedural shaders, damped spring physics, beat-synced AI Director, Web Audio synthesis, Gemini TTS voiceover, and WebCodecs MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
