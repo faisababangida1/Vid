@@ -37,15 +37,43 @@ function sanitizeErrorDetail(raw: unknown, fallback: string): string {
   );
 }
 
+async function extractUpstreamError(resp: globalThis.Response): Promise<string> {
+  try {
+    const raw = (await resp.text()).trim();
+    if (!raw) return '';
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: { message?: string } | string;
+        message?: string;
+        detail?: string;
+        errors?: Array<{ detail?: string; title?: string }>;
+      };
+      const candidate =
+        (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
+        parsed.message ||
+        parsed.detail ||
+        parsed.errors?.[0]?.detail ||
+        parsed.errors?.[0]?.title ||
+        '';
+      if (candidate) return sanitizeErrorDetail(candidate, '');
+    } catch {
+      // Plain text or HTML upstream error body
+    }
+    return sanitizeErrorDetail(raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), '');
+  } catch {
+    return '';
+  }
+}
+
 async function pingGemini(): Promise<ConnectionProbeResult> {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) {
     return {
       id: 'gemini',
       label: 'Gemini API',
-      status: 'fallback',
+      status: 'error',
       latencyMs: 0,
-      detail: 'GEMINI_API_KEY is not set — deterministic fallback active.',
+      detail: 'Missing GEMINI_API_KEY in server environment variables — set GEMINI_API_KEY in Vercel/server env to enable AI directing, Omni video, and TTS.',
     };
   }
   const started = Date.now();
@@ -65,12 +93,15 @@ async function pingGemini(): Promise<ConnectionProbeResult> {
         detail: 'Gemini v1beta endpoint reachable and authenticated.',
       };
     }
+    const reason = await extractUpstreamError(resp);
     return {
       id: 'gemini',
       label: 'Gemini API',
       status: 'error',
       latencyMs,
-      detail: `Gemini returned HTTP ${resp.status} — verify GEMINI_API_KEY.`,
+      detail: reason
+        ? `Gemini HTTP ${resp.status}: ${reason}`
+        : `Gemini returned HTTP ${resp.status} — verify GEMINI_API_KEY.`,
     };
   } catch (err) {
     return {
@@ -90,7 +121,7 @@ async function pingYandexDb(): Promise<ConnectionProbeResult> {
       label: 'Yandex PostgreSQL',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'YANDEX_DATABASE_URL is blank — using local data/vault.json.',
+      detail: 'YANDEX_DATABASE_URL is not set — Brand Vault persisted via local store + browser IndexedDB.',
     };
   }
   const res = await pingYandexPostgres();
@@ -110,7 +141,7 @@ async function pingYandexBucket(): Promise<ConnectionProbeResult> {
       label: 'Yandex S3 Storage',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'YANDEX_S3_* keys are blank — using local asset storage.',
+      detail: 'YANDEX_S3_* keys are not set — using local asset storage + browser IndexedDB.',
     };
   }
   const res = await pingYandexS3();
@@ -131,7 +162,7 @@ async function pingVoyage(): Promise<ConnectionProbeResult> {
       label: 'Voyage AI',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'VOYAGE_API_KEY is blank — using local cosine embeddings.',
+      detail: 'VOYAGE_API_KEY is not set — using local cosine embeddings.',
     };
   }
   const started = Date.now();
@@ -158,12 +189,15 @@ async function pingVoyage(): Promise<ConnectionProbeResult> {
         detail: `Voyage embeddings live (${VOYAGE_EMBEDDING_MODEL}).`,
       };
     }
+    const reason = await extractUpstreamError(resp);
     return {
       id: 'voyage',
       label: 'Voyage AI',
       status: 'error',
       latencyMs,
-      detail: `Voyage AI returned HTTP ${resp.status} — verify VOYAGE_API_KEY.`,
+      detail: reason
+        ? `Voyage AI HTTP ${resp.status}: ${reason}`
+        : `Voyage AI returned HTTP ${resp.status} — verify VOYAGE_API_KEY.`,
     };
   } catch (err) {
     return {
@@ -184,7 +218,7 @@ async function pingE2b(): Promise<ConnectionProbeResult> {
       label: 'E2B Cloud Sandboxes',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'E2B_API_KEY is blank — using local CPU/WebCodecs fallback.',
+      detail: 'E2B_API_KEY is not set — using local CPU/WebCodecs fallback.',
     };
   }
   const started = Date.now();
@@ -204,12 +238,15 @@ async function pingE2b(): Promise<ConnectionProbeResult> {
         detail: 'E2B sandbox API authenticated and ready.',
       };
     }
+    const reason = await extractUpstreamError(resp);
     return {
       id: 'e2b',
       label: 'E2B Cloud Sandboxes',
       status: 'error',
       latencyMs,
-      detail: `E2B returned HTTP ${resp.status} — verify E2B_API_KEY.`,
+      detail: reason
+        ? `E2B HTTP ${resp.status}: ${reason}`
+        : `E2B returned HTTP ${resp.status} — verify E2B_API_KEY.`,
     };
   } catch (err) {
     return {
@@ -230,7 +267,7 @@ async function pingNimble(): Promise<ConnectionProbeResult> {
       label: 'Nimble Trend Radar',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'NIMBLE_API_KEY is blank — using curated niche benchmarks.',
+      detail: 'NIMBLE_API_KEY is not set — using curated niche benchmarks.',
     };
   }
   const started = Date.now();
@@ -258,12 +295,15 @@ async function pingNimble(): Promise<ConnectionProbeResult> {
         detail: 'Nimble live SERP endpoint authenticated.',
       };
     }
+    const reason = await extractUpstreamError(resp);
     return {
       id: 'nimble',
       label: 'Nimble Trend Radar',
       status: 'error',
       latencyMs,
-      detail: `Nimble returned HTTP ${resp.status} — verify NIMBLE_API_KEY.`,
+      detail: reason
+        ? `Nimble HTTP ${resp.status}: ${reason}`
+        : `Nimble returned HTTP ${resp.status} — verify NIMBLE_API_KEY.`,
     };
   } catch (err) {
     return {
@@ -284,7 +324,7 @@ async function pingTelnyx(): Promise<ConnectionProbeResult> {
       label: 'Telnyx Voice AI',
       status: 'fallback',
       latencyMs: 0,
-      detail: 'TELNYX_API_KEY is blank — using browser Web Speech fallback.',
+      detail: 'TELNYX_API_KEY is not set — using Gemini TTS / Web Speech fallback.',
     };
   }
   const started = Date.now();
@@ -304,12 +344,15 @@ async function pingTelnyx(): Promise<ConnectionProbeResult> {
         detail: 'Telnyx Voice AI API authenticated (default voice ready).',
       };
     }
+    const reason = await extractUpstreamError(resp);
     return {
       id: 'telnyx',
       label: 'Telnyx Voice AI',
       status: 'error',
       latencyMs,
-      detail: `Telnyx returned HTTP ${resp.status} — verify TELNYX_API_KEY.`,
+      detail: reason
+        ? `Telnyx HTTP ${resp.status}: ${reason}`
+        : `Telnyx returned HTTP ${resp.status} — verify TELNYX_API_KEY.`,
     };
   } catch (err) {
     return {

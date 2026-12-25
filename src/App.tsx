@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { ApiHealthModal } from './components/ApiHealthModal';
+import { BrandOnboardingModal } from './components/BrandOnboardingModal';
 import { BrandVaultModal } from './components/BrandVaultModal';
 import { BrandWorkspaceDrawer } from './components/BrandWorkspaceDrawer';
 import { ExportModal } from './components/ExportModal';
@@ -45,6 +46,8 @@ export default function App() {
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
   const [healthStatus, setHealthStatus] = useState<HealthDotStatus>('healthy');
   const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(false);
+  const onboardingAutoCheckedRef = useRef<boolean>(false);
   const [isTrendDrawerOpen, setIsTrendDrawerOpen] = useState<boolean>(false);
   const [isTheaterOpen, setIsTheaterOpen] = useState<boolean>(false);
   const [externalDraftPrompt, setExternalDraftPrompt] = useState<string>('');
@@ -93,6 +96,22 @@ export default function App() {
       bgEsRef.current?.close();
     };
   }, []);
+
+  // Open persistent Brand Vault onboarding once on first visit (never if already saved/dismissed or ?autostart=1)
+  useEffect(() => {
+    if (!brandVault.onboardingReady || onboardingAutoCheckedRef.current) return;
+    onboardingAutoCheckedRef.current = true;
+    const skipForAutostart =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).has('autostart');
+    if (
+      !skipForAutostart &&
+      !brandVault.onboardingMeta.completed &&
+      !brandVault.onboardingMeta.dismissed
+    ) {
+      setIsOnboardingOpen(true);
+    }
+  }, [brandVault.onboardingReady, brandVault.onboardingMeta]);
 
   const handleSelectMode = useCallback((nextMode: StudioWorkspaceMode) => {
     setLayersOpen(false);
@@ -534,6 +553,24 @@ export default function App() {
         onRecordMemory={(polarity, lesson) =>
           brandVault.recordTasteLesson(polarity, lesson, 'director_feedback')
         }
+        onOpenOnboarding={() => {
+          setIsVaultModalOpen(false);
+          setIsOnboardingOpen(true);
+        }}
+      />
+
+      {/* Persistent Brand Vault Onboarding (Yandex PostgreSQL/S3 + Browser IndexedDB) */}
+      <BrandOnboardingModal
+        open={isOnboardingOpen}
+        activeCompany={brandVault.activeCompany}
+        activeSubBrand={brandVault.activeSubBrand}
+        activeProduct={brandVault.activeProduct}
+        storageInfo={brandVault.storageInfo}
+        onSaveOnboarding={brandVault.saveOnboarding}
+        onDismiss={() => {
+          setIsOnboardingOpen(false);
+          void brandVault.dismissOnboarding();
+        }}
       />
 
       {/* External Eyes & Viral Trend Radar Drawer (Nimble + E2B + StyleBible) */}

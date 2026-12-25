@@ -348,15 +348,18 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
             <div className="divide-y divide-[#BFC9C1]/8 border-y border-[#BFC9C1]/10">
               {activeEngineRows.map((row) => {
                 const probe = probeResults[row.id];
+                const isMissingGeminiKey = row.id === 'gemini' && !row.configured && !probe;
                 const statusLabel = probe
                   ? probe.status === 'ok'
                     ? `Connected · ${probe.latencyMs}ms`
                     : probe.status === 'error'
                       ? 'Failed'
                       : 'Local Fallback'
-                  : row.configured
-                    ? 'Configured'
-                    : 'Local Fallback';
+                  : isMissingGeminiKey
+                    ? 'Missing Key'
+                    : row.configured
+                      ? 'Configured'
+                      : 'Local Fallback';
 
                 const statusClass = probe
                   ? probe.status === 'ok'
@@ -364,9 +367,11 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
                     : probe.status === 'error'
                       ? 'text-[#F87171]'
                       : 'text-[#6E7E7B]'
-                  : row.configured
-                    ? 'text-[#FF9E6D]'
-                    : 'text-[#6E7E7B]';
+                  : isMissingGeminiKey
+                    ? 'text-[#F87171]'
+                    : row.configured
+                      ? 'text-[#FF9E6D]'
+                      : 'text-[#6E7E7B]';
 
                 return (
                   <div
@@ -386,11 +391,12 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
                         {statusLabel}
                       </span>
                     </div>
-                    {probe && (
+                    {probe ? (
                       <p
-                        className={`text-[11px] leading-snug ${
+                        data-testid={`connection-detail-${row.id}`}
+                        className={`text-[11px] leading-snug break-words ${
                           probe.status === 'error'
-                            ? 'text-[#F87171]/90'
+                            ? 'text-[#F87171]/95'
                             : probe.status === 'ok'
                               ? 'text-[#34D399]/80'
                               : 'text-[#6E7E7B]'
@@ -398,7 +404,14 @@ export const SettingsConnectionsDrawer: React.FC<SettingsConnectionsDrawerProps>
                       >
                         {probe.detail}
                       </p>
-                    )}
+                    ) : isMissingGeminiKey ? (
+                      <p
+                        data-testid={`connection-detail-${row.id}`}
+                        className="text-[11px] leading-snug text-[#F87171]/90"
+                      >
+                        Missing GEMINI_API_KEY in server environment variables.
+                      </p>
+                    ) : null}
                   </div>
                 );
               })}

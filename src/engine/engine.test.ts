@@ -53,6 +53,7 @@ import {
 } from './brandUtils';
 import { buildReadyToPostSocialKit } from './socialKit';
 import { safeParseJson } from '../utils/safeFetchJson';
+import { resolvePersistentVaultState } from '../utils/brandVaultIdb';
 import {
   DEFAULT_NGURU_STRATEGIST_CONCEPTS,
   INITIAL_BRAND,
@@ -446,17 +447,25 @@ test('encodeStereoPcmToWavBase64 produces valid 16-bit RIFF WAVE payload for Ser
   assert.equal(bytes.subarray(36, 40).toString('ascii'), 'data');
 });
 
-test('safeParseJson catches truncated JSON payloads and HTML gateway pages without throwing Unterminated string exceptions', () => {
+test('safeParseJson reports exact HTTP status, endpoint, and HTML fallback titles without hardcoded /api/media text', () => {
   const truncated = '{"ok":true,"unifiedAudioUrl":"/api/media/abc","broken":"unterminated_str';
-  const resTruncated = safeParseJson(truncated);
+  const resTruncated = safeParseJson(truncated, { status: 500, url: '/api/director-chat' });
   assert.equal(resTruncated.ok, false);
   if (!resTruncated.ok) {
-    assert.ok(resTruncated.error.includes('/api/media'));
+    assert.ok(resTruncated.error.includes('HTTP 500'));
+    assert.ok(resTruncated.error.includes('/api/director-chat'));
+    assert.ok(!resTruncated.error.includes('Network response was interrupted'));
   }
 
-  const htmlGateway = '<!DOCTYPE html><html><body>502 Bad Gateway</body></html>';
-  const resHtml = safeParseJson(htmlGateway);
+  const htmlGateway = '<!DOCTYPE html><html><head><title>404 Not Found</title></head><body>SPA fallback</body></html>';
+  const resHtml = safeParseJson(htmlGateway, { status: 404, url: '/api/connections/test' });
   assert.equal(resHtml.ok, false);
+  if (!resHtml.ok) {
+    assert.ok(resHtml.error.includes('HTTP 404'));
+    assert.ok(resHtml.error.includes('/api/connections/test'));
+    assert.ok(resHtml.error.includes('404 Not Found'));
+    assert.ok(resHtml.error.includes('/api/*'));
+  }
 
   const valid = safeParseJson<{ unifiedAudioUrl: string }>(
     '{"unifiedAudioUrl":"/api/media/vo-123.wav"}'
@@ -1227,7 +1236,7 @@ test('Mobile voice mic error mapper produces clear actionable messages for commo
   assert.ok(/hear|heard|voice|closer/i.test(noSpeech));
 });
 
-test('Vercel compatibility: vercel.json routes /api/* and SPA fallback, api/index.ts exports Express app, and zero VITE_* secrets exist', () => {
+test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts BEFORE SPA fallback and api/index.ts exports Express handler', () => {
   const vercelCfg = JSON.parse(
     fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
   ) as {
@@ -1238,22 +1247,75 @@ test('Vercel compatibility: vercel.json routes /api/* and SPA fallback, api/inde
   assert.equal(vercelCfg.buildCommand, 'npm run build');
   assert.equal(vercelCfg.outputDirectory, 'dist');
   assert.ok(Array.isArray(vercelCfg.rewrites));
-  assert.ok(
-    vercelCfg.rewrites!.some((r) => r.source === '/api/(.*)' && r.destination === '/api/index'),
-    'vercel.json must route /api/(.*) to /api/index'
+  const apiRewriteIdx = vercelCfg.rewrites!.findIndex(
+    (r) => r.source === '/api/(.*)' && r.destination === '/api/index.ts'
   );
+  const spaRewriteIdx = vercelCfg.rewrites!.findIndex(
+    (r) => r.source === '/(.*)' && r.destination === '/index.html'
+  );
+  assert.ok(apiRewriteIdx >= 0, 'vercel.json must rewrite /api/(.*) to /api/index.ts');
+  assert.ok(spaRewriteIdx >= 0, 'vercel.json must rewrite /(.*) to /index.html');
   assert.ok(
-    vercelCfg.rewrites!.some((r) => r.source === '/(.*)' && r.destination === '/index.html'),
-    'vercel.json must route /(.*) to /index.html'
+    apiRewriteIdx < spaRewriteIdx,
+    '/api/(.*) rewrite must appear BEFORE /(.*) SPA fallback'
   );
 
   const apiEntry = fs.readFileSync(path.resolve(process.cwd(), 'api/index.ts'), 'utf8');
-  assert.ok(apiEntry.includes('export default app'));
+  assert.ok(apiEntry.includes("from '../server'"));
+  assert.ok(apiEntry.includes('export default function handler'));
 
   const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
   assert.ok(serverSrc.includes('export default app'));
   assert.ok(serverSrc.includes('process.env.VERCEL'));
 });
+
+test('Brand Vault IndexedDB persistence overrides serverless cold-start defaults while honoring newer Yandex PostgreSQL state', () => {
+  const baseVault = {
+    activeCompanyId: 'co-1',
+    activeSubBrandId: 'sb-1',
+    activeProductId: 'prod-1',
+    companies: [{ id: 'co-1', name: 'Nguru', industry: 'EdTech', defaultRegion: 'Global', createdAt: '2026-01-01T00:00:00.000Z' }],
+    subBrands: [{ id: 'sb-1', companyId: 'co-1', name: 'Nguru', voiceTone: 'Warm', primaryHex: '#0F172A', secondaryHex: '#0B3061', accentHex: '#F4835B', backgroundHex: '#111618', fontVibe: INITIAL_BRAND.fontVibe, logoUrl: '' }],
+    products: [{
+      id: 'prod-1', companyId: 'co-1', subBrandId: 'sb-1', workspaceId: 'ws-1', name: 'Default Product',
+      domain: 'nguru.org', url: 'https://nguru.org', tagline: 'Default', audienceProfile: 'Founders',
+      visualCastingAndSetting: '',
+      corePainPoints: [], connectedFeaturesList: [], realBenefits: [], forbiddenClaims: [], assets: [],
+      defaultCTAs: { organicCommentCta: '', commentKeyword: 'SYSTEM', directProductCta: '' },
+      styleBible: DEFAULT_STYLE_BIBLE,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }],
+    tasteMemory: [],
+  };
+
+  const customVault = {
+    ...baseVault,
+    products: [{ ...baseVault.products[0], name: 'My Saved Brand', updatedAt: '2026-02-01T12:00:00.000Z' }],
+  };
+
+  const coldStartResolution = resolvePersistentVaultState(
+    { vault: customVault, savedAt: '2026-02-01T12:00:00.000Z', userCustomized: true },
+    baseVault,
+    'local_json'
+  );
+  assert.equal(coldStartResolution.source, 'browser_idb');
+  assert.equal(coldStartResolution.shouldPushLocalToServer, true);
+  assert.equal(coldStartResolution.chosenVault?.products[0].name, 'My Saved Brand');
+
+  const newerCloudVault = {
+    ...baseVault,
+    products: [{ ...baseVault.products[0], name: 'Yandex Cloud Brand', updatedAt: '2026-03-01T12:00:00.000Z' }],
+  };
+  const cloudResolution = resolvePersistentVaultState(
+    { vault: customVault, savedAt: '2026-02-01T12:00:00.000Z', userCustomized: true },
+    newerCloudVault,
+    'yandex_postgres'
+  );
+  assert.equal(cloudResolution.source, 'server_db');
+  assert.equal(cloudResolution.shouldPushLocalToServer, false);
+  assert.equal(cloudResolution.chosenVault?.products[0].name, 'Yandex Cloud Brand');
+});
+
 
 
 

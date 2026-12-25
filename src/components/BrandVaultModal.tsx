@@ -19,8 +19,9 @@ interface BrandVaultModalProps {
   activeMemory: TasteMemoryItem[];
   storageInfo: { dbProvider: string; vectorProvider: string; objectStorage: string };
   onSelectProduct: (productId: string) => void;
-  onSaveVault: (next: VaultHierarchy, notifySwitch?: boolean) => Promise<void>;
+  onSaveVault: (next: VaultHierarchy, notifySwitch?: boolean) => Promise<unknown>;
   onRecordMemory: (polarity: 'M+' | 'M-', lesson: string) => Promise<boolean>;
+  onOpenOnboarding?: () => void;
 }
 
 export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
@@ -35,6 +36,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
   onSelectProduct,
   onSaveVault,
   onRecordMemory,
+  onOpenOnboarding,
 }) => {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newCompanyName, setNewCompanyName] = useState('');
@@ -182,6 +184,16 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenOnboarding && (
+              <button
+                type="button"
+                data-testid="vault-open-onboarding-btn"
+                onClick={onOpenOnboarding}
+                className="px-3 py-1.5 rounded-lg bg-[#182023] border border-[#BFC9C1]/18 hover:border-[#F4835B]/50 text-xs font-medium text-[#E6EDE8] cursor-pointer whitespace-nowrap"
+              >
+                Quick Brand Setup
+              </button>
+            )}
             <button
               type="button"
               data-testid="vault-new-product-toggle"

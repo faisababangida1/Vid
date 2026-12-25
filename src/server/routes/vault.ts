@@ -42,7 +42,7 @@ export function createVaultRouter(): Router {
     });
   });
 
-  router.put('/api/vault', vaultRateLimit, optionalAuth, (req: Request, res: Response) => {
+  router.put('/api/vault', vaultRateLimit, optionalAuth, async (req: Request, res: Response) => {
     try {
       const body = req.body as Partial<VaultHierarchy>;
       if (!body || typeof body !== 'object') {
@@ -50,9 +50,23 @@ export function createVaultRouter(): Router {
         return;
       }
       const saved = writeVaultHierarchy(normalizeVaultHierarchy(body));
-      void syncVaultToYandexPostgres(saved);
+      const persistedToPostgres = await syncVaultToYandexPostgres(saved);
       const active = vaultSelectionToCompanyWorkspace(saved);
-      res.json({ ok: true, vault: saved, active });
+      res.json({
+        ok: true,
+        vault: saved,
+        active,
+        persistedToPostgres,
+        storage: {
+          dbProvider: persistedToPostgres
+            ? 'yandex_postgres'
+            : isYandexPostgresConfigured()
+              ? 'yandex_postgres_fallback'
+              : 'local_json',
+          vectorProvider: isVoyageConfigured() ? 'voyage_ai' : 'local_cosine',
+          objectStorage: getS3StorageConfig().configured ? 's3_yandex' : 'local_disk',
+        },
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Failed to save multi-brand vault.',
@@ -122,12 +136,13 @@ export function createVaultRouter(): Router {
       };
 
       const saved = writeVaultHierarchy(nextVault);
-      void syncVaultToYandexPostgres(saved);
+      const persistedToPostgres = await syncVaultToYandexPostgres(saved);
       const active = vaultSelectionToCompanyWorkspace(saved, targetProduct.id);
       res.json({
         ok: true,
         item,
         vectorProvider: provider,
+        persistedToPostgres,
         vault: saved,
         active,
       });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -53,6 +53,10 @@ interface FloatingMiniPreviewProps {
 
 const STAGES: BackgroundJobStage[] = ['Planning', 'Generating Visuals', 'Rendering'];
 
+function detectMobileViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 640;
+}
+
 export const FloatingMiniPreview: React.FC<FloatingMiniPreviewProps> = ({
   job,
   backgroundExport = null,
@@ -62,17 +66,45 @@ export const FloatingMiniPreview: React.FC<FloatingMiniPreviewProps> = ({
   onSaveFinishedExport,
   onDismiss,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => detectMobileViewport());
+  const [collapsed, setCollapsed] = useState<boolean>(() => detectMobileViewport());
+  const prevActivityKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      const mobile = detectMobileViewport();
+      setIsMobileViewport(mobile);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const hasExportActivity = Boolean(
     backgroundExport &&
       (backgroundExport.isExporting || backgroundExport.result || backgroundExport.error)
   );
 
+  // Whenever a new mobile export or background job begins, dock collapsed as a slim pill
+  const activityKey = `${job?.jobId || ''}|${backgroundExport?.isExporting ? 'exp' : ''}`;
+  useEffect(() => {
+    if (!activityKey || activityKey === '|') {
+      prevActivityKeyRef.current = '';
+      return;
+    }
+    if (activityKey !== prevActivityKeyRef.current) {
+      prevActivityKeyRef.current = activityKey;
+      if (detectMobileViewport()) {
+        setCollapsed(true);
+      }
+    }
+  }, [activityKey]);
+
   if (!job && !hasExportActivity) return null;
 
   const isExportPrimary = Boolean(
-    backgroundExport && (backgroundExport.isExporting || (!job && (backgroundExport.result || backgroundExport.error)))
+    backgroundExport &&
+      (backgroundExport.isExporting || (!job && (backgroundExport.result || backgroundExport.error)))
   );
 
   const displayPercent = isExportPrimary
@@ -95,28 +127,95 @@ export const FloatingMiniPreview: React.FC<FloatingMiniPreviewProps> = ({
       ? 'Ready to Watch'
       : job?.stage || 'Producing';
 
+  const statusIcon = isExportPrimary ? (
+    backgroundExport?.error ? (
+      <AlertCircle className="w-3.5 h-3.5 text-[#F4835B] shrink-0" />
+    ) : backgroundExport?.result ? (
+      <CheckCircle2 className="w-3.5 h-3.5 text-[#FF9E6D] shrink-0" />
+    ) : (
+      <Loader2 className="w-3.5 h-3.5 text-[#F4835B] animate-spin shrink-0" />
+    )
+  ) : job?.completed ? (
+    <CheckCircle2 className="w-3.5 h-3.5 text-[#FF9E6D] shrink-0" />
+  ) : (
+    <Loader2 className="w-3.5 h-3.5 text-[#F4835B] animate-spin shrink-0" />
+  );
+
+  // Slim single-line progress pill when collapsed (default on mobile so chat & Voice Avatar stay clear)
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Collapsed background export progress"
+        data-testid="floating-mini-preview"
+        className={`fixed ${
+          isMobileViewport
+            ? 'top-[94px] right-3 z-40'
+            : `${elevated ? 'bottom-16' : 'bottom-4'} right-4 z-40`
+        } max-w-[calc(100vw-24px)]`}
+      >
+        <div
+          data-testid="mobile-export-pill"
+          className="relative h-9 pl-3 pr-1.5 rounded-full bg-[#182023]/95 backdrop-blur-md border border-[#F4835B]/35 shadow-xl flex items-center gap-2 text-[#BFC9C1] overflow-hidden"
+        >
+          <button
+            type="button"
+            data-testid="pip-expand-pill-btn"
+            onClick={() => setCollapsed(false)}
+            aria-label={`Expand ${headerTitle} (${displayPercent}%) to watch or download`}
+            className="flex items-center gap-2 min-w-0 cursor-pointer text-left"
+          >
+            {statusIcon}
+            <span
+              data-testid="pip-stage-label"
+              className="text-xs font-semibold text-[#E6EDE8] truncate max-w-[140px]"
+            >
+              {headerTitle}
+            </span>
+            <span className="font-mono tabular-nums text-[11px] text-[#FF9E6D] shrink-0">
+              {displayPercent}%
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-[#6E7E7B] shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="pip-dismiss-btn"
+            aria-label="Close mini preview"
+            onClick={onDismiss}
+            className="w-6 h-6 rounded-full hover:bg-[#1E282C] inline-flex items-center justify-center text-[#6E7E7B] hover:text-[#E6EDE8] cursor-pointer shrink-0"
+          >
+            <X className="w-3 h-3" />
+          </button>
+
+          {/* Subtle bottom progress hairline */}
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#111618]">
+            <div
+              className="h-full transition-all duration-300"
+              style={{
+                width: `${Math.max(4, Math.min(100, displayPercent))}%`,
+                background: 'linear-gradient(90deg, #F4835B 0%, #FF9E6D 70%, #FFF1DC 100%)',
+              }}
+            />
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside
       aria-label="Live background render and export preview"
       data-testid="floating-mini-preview"
-      className={`fixed ${elevated ? 'bottom-16' : 'bottom-4'} right-4 z-40 w-[286px] sm:w-[322px] rounded-2xl bg-[#182023]/95 backdrop-blur-md border border-[#BFC9C1]/15 shadow-2xl overflow-hidden text-[#BFC9C1] transition-all`}
+      className={`fixed ${
+        isMobileViewport
+          ? 'top-[106px] right-3 left-3 sm:left-auto z-40'
+          : `${elevated ? 'bottom-16' : 'bottom-4'} right-4 z-40 w-[322px]`
+      } sm:w-[322px] rounded-2xl bg-[#182023]/95 backdrop-blur-md border border-[#BFC9C1]/15 shadow-2xl overflow-hidden text-[#BFC9C1] transition-all`}
     >
       {/* Top Bar */}
       <div className="px-3.5 py-2.5 border-b border-[#BFC9C1]/10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {isExportPrimary ? (
-            backgroundExport?.error ? (
-              <AlertCircle className="w-3.5 h-3.5 text-[#F4835B] shrink-0" />
-            ) : backgroundExport?.result ? (
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#FF9E6D] shrink-0" />
-            ) : (
-              <Loader2 className="w-3.5 h-3.5 text-[#F4835B] animate-spin shrink-0" />
-            )
-          ) : job?.completed ? (
-            <CheckCircle2 className="w-3.5 h-3.5 text-[#FF9E6D] shrink-0" />
-          ) : (
-            <Loader2 className="w-3.5 h-3.5 text-[#F4835B] animate-spin shrink-0" />
-          )}
+          {statusIcon}
           <span
             data-testid="pip-stage-label"
             className="text-xs font-semibold text-[#E6EDE8] truncate"
@@ -132,11 +231,11 @@ export const FloatingMiniPreview: React.FC<FloatingMiniPreviewProps> = ({
           <button
             type="button"
             data-testid="pip-collapse-btn"
-            aria-label={collapsed ? 'Expand mini preview' : 'Collapse mini preview'}
-            onClick={() => setCollapsed((v) => !v)}
+            aria-label="Collapse mini preview to slim pill"
+            onClick={() => setCollapsed(true)}
             className="w-7 h-7 rounded-md hover:bg-[#1E282C] inline-flex items-center justify-center text-[#6E7E7B] hover:text-[#E6EDE8] cursor-pointer"
           >
-            {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <ChevronUp className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
