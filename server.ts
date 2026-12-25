@@ -4,7 +4,6 @@ import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
 import {
   bootstrapLocalDataFromExamples,
   readPersistedBrandKit,
@@ -53,95 +52,115 @@ const LARGE_JSON_ROUTES = new Set([
   '/api/vlm-critique',
 ]);
 
-async function startServer() {
-  const ffmpegProbe = await probeRealFfmpegBinary();
-  setFfmpegState(ffmpegProbe);
+let initPromise: Promise<void> | null = null;
 
-  // Auto-bootstrap local data/workspaces.json, data/brand-kit.json & data/vault.json from *.example.json
-  bootstrapLocalDataFromExamples();
-  readPersistedBrandKit();
-  readVaultHierarchy();
-  // Best-effort non-blocking hydration from Yandex PostgreSQL when YANDEX_DATABASE_URL is configured
-  void hydrateVaultFromYandexPostgres();
+function ensureServerInitialized(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      try {
+        const ffmpegProbe = await probeRealFfmpegBinary();
+        setFfmpegState(ffmpegProbe);
+      } catch {
+        // Non-fatal in serverless containers without ffmpeg binary
+      }
+      bootstrapLocalDataFromExamples();
+      readPersistedBrandKit();
+      readVaultHierarchy();
+      // Best-effort non-blocking hydration from Yandex PostgreSQL when configured
+      void hydrateVaultFromYandexPostgres();
+    })();
+  }
+  return initPromise;
+}
 
-  const app = express();
-  app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+export const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
-  // Dev-friendly CORS (or explicit ALLOWED_ORIGINS in prod) & HttpOnly SameSite=None cookies
-  app.use(createCorsMiddleware());
-  app.use(cookieParser());
+// Dev-friendly CORS (or explicit ALLOWED_ORIGINS in prod) & HttpOnly SameSite=None cookies
+app.use(createCorsMiddleware());
+app.use(cookieParser());
 
-  // Scoped JSON payload limits: 36mb only on binary/image upload routes, 2mb default elsewhere
-  const largeJsonParser = express.json({ limit: '36mb' });
-  const defaultJsonParser = express.json({ limit: '2mb' });
-  app.use((req, res, next) => {
-    if (
-      LARGE_JSON_ROUTES.has(req.path) ||
-      req.path.startsWith('/api/workspaces') ||
-      req.path.startsWith('/api/vault')
-    ) {
-      largeJsonParser(req, res, next);
-      return;
-    }
-    defaultJsonParser(req, res, next);
+// Ensure one-time bootstrap completes before API routes execute (safe on Vercel serverless + local dev)
+app.use('/api', (_req, _res, next) => {
+  void ensureServerInitialized().then(() => next(), () => next());
+});
+
+// Scoped JSON payload limits: 36mb only on binary/image upload routes, 2mb default elsewhere
+const largeJsonParser = express.json({ limit: '36mb' });
+const defaultJsonParser = express.json({ limit: '2mb' });
+app.use((req, res, next) => {
+  if (
+    LARGE_JSON_ROUTES.has(req.path) ||
+    req.path.startsWith('/api/workspaces') ||
+    req.path.startsWith('/api/vault')
+  ) {
+    largeJsonParser(req, res, next);
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
+
+// Boolean-only health endpoint — NEVER returns key prefixes, lengths, or raw process.env values
+app.get('/api/health', (_req: Request, res: Response) => {
+  const colabCfg = getColabOAuthConfig();
+  res.json({
+    ok: true,
+    runtime: process.env.VERCEL ? 'vercel_serverless' : 'node_server',
+    configured: {
+      gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      e2b: isE2bConfigured(),
+      nimble: isNimbleConfigured(),
+      telnyx: isTelnyxConfigured(),
+      voyage: isVoyageConfigured(),
+      yandexS3: getS3StorageConfig().configured,
+      yandexPostgres: isYandexPostgresConfigured(),
+      ffmpeg: getFfmpegState().available,
+      colabMcp: colabCfg.configured,
+      colabDormant: colabCfg.dormant,
+      colabQuotaProject: Boolean(colabCfg.quotaProject),
+      auth0: getAuth0OrgConfig().configured,
+    },
   });
+});
 
-  // Boolean-only health endpoint — NEVER returns key prefixes, lengths, or raw process.env values
-  app.get('/api/health', (_req: Request, res: Response) => {
-    const colabCfg = getColabOAuthConfig();
-    res.json({
-      ok: true,
-      configured: {
-        gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-        e2b: isE2bConfigured(),
-        nimble: isNimbleConfigured(),
-        telnyx: isTelnyxConfigured(),
-        voyage: isVoyageConfigured(),
-        yandexS3: getS3StorageConfig().configured,
-        yandexPostgres: isYandexPostgresConfigured(),
-        ffmpeg: getFfmpegState().available,
-        colabMcp: colabCfg.configured,
-        colabDormant: colabCfg.dormant,
-        colabQuotaProject: Boolean(colabCfg.quotaProject),
-        auth0: getAuth0OrgConfig().configured,
-      },
-    });
-  });
+// Rate-limited live provider connection test endpoint for Settings drawer & Health Diagnostics
+const connTestLimiter = createIpRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 15,
+  label: 'connection test',
+});
+app.post('/api/connections/test', connTestLimiter, async (_req: Request, res: Response) => {
+  try {
+    const report = await runActiveConnectionTests();
+    res.json({ ok: true, ...report });
+  } catch {
+    res.status(500).json({ ok: false, error: 'Connection test could not complete.' });
+  }
+});
 
-  // Rate-limited live provider connection test endpoint for Settings drawer
-  const connTestLimiter = createIpRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 15,
-    label: 'connection test',
-  });
-  app.post('/api/connections/test', connTestLimiter, async (_req: Request, res: Response) => {
-    try {
-      const report = await runActiveConnectionTests();
-      res.json({ ok: true, ...report });
-    } catch {
-      res.status(500).json({ ok: false, error: 'Connection test could not complete.' });
-    }
-  });
+// Mount modular API routers
+app.use(createColabRouter());
+app.use(createBackgroundJobsRouter());
+app.use(createVaultRouter());
+app.use(createWorkspaceRouter());
+app.use(createBrandRouter());
+app.use(createDirectorChatRouter());
+app.use(createDirectRouter());
+app.use(createTrendsRouter());
+app.use(createVoiceRouter());
+app.use(createTtsRouter());
+app.use(createMediaRouter());
 
-  // Mount modular API routers
-  app.use(createColabRouter());
-  app.use(createBackgroundJobsRouter());
-  app.use(createVaultRouter());
-  app.use(createWorkspaceRouter());
-  app.use(createBrandRouter());
-  app.use(createDirectorChatRouter());
-  app.use(createDirectRouter());
-  app.use(createTrendsRouter());
-  app.use(createVoiceRouter());
-  app.use(createTtsRouter());
-  app.use(createMediaRouter());
+async function startLocalServer() {
+  await ensureServerInitialized();
 
-  // Serve Vite dev middleware (explicit hmr: false prevents broken port-24678 WebSocket console errors in Cloud Run iframe)
+  // Serve Vite dev middleware (explicit hmr: false prevents broken port-24678 WebSocket console errors in iframe)
   const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -165,4 +184,8 @@ async function startServer() {
   });
 }
 
-startServer();
+if (!process.env.VERCEL && process.env.PULSECUT_NO_LISTEN !== '1') {
+  void startLocalServer();
+}
+
+export default app;

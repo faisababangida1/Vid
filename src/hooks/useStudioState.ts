@@ -430,7 +430,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     isMobileOrLowMemoryDevice() ? 'hd_720p' : 'full_1080p'
   );
   const [exportRenderEngine, setExportRenderEngine] =
-    useState<ExportRenderEngine>('browser_webcodecs');
+    useState<ExportRenderEngine>('server_ffmpeg');
   const [hasHardwareEncoder, setHasHardwareEncoder] = useState<boolean | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgressUpdate | null>(null);
@@ -458,9 +458,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
           hasFfmpeg: Boolean(capsRes.data.hasFfmpeg),
         };
         setCapabilities(parsedCaps);
-        if (!parsedCaps.hasFfmpeg) {
-          setExportRenderEngine('browser_webcodecs');
-        }
+        setExportRenderEngine(parsedCaps.hasFfmpeg ? 'server_ffmpeg' : 'browser_webcodecs');
       } else {
         setExportRenderEngine('browser_webcodecs');
       }

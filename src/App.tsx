@@ -8,6 +8,10 @@ import {
   FloatingMiniPreview,
   type ActiveBackgroundJobState,
 } from './components/FloatingMiniPreview';
+import {
+  LiveDiagnosticsModal,
+  type HealthDotStatus,
+} from './components/LiveDiagnosticsModal';
 import { ModeWorkspaceView } from './components/ModeWorkspaceView';
 import { MotionStage } from './components/MotionStage';
 import { ProLayersWorkspace } from './components/ProLayersWorkspace';
@@ -18,6 +22,7 @@ import { VoiceDirectorHome } from './components/VoiceDirectorHome';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
 import { WorkspaceManagerModal } from './components/WorkspaceManagerModal';
 import type { InferredDirectorPlan } from './engine/intentRouter';
+import { triggerBlobDownload } from './engine/videoExporter';
 import { useBrandVault } from './hooks/useBrandVault';
 import { useStudioState } from './hooks/useStudioState';
 import type { ColabGpuRuntime } from './server/adapters/colabMcpAdapter';
@@ -37,10 +42,13 @@ export default function App() {
   const [colabConnected, setColabConnected] = useState<boolean>(false);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState<boolean>(false);
+  const [healthStatus, setHealthStatus] = useState<HealthDotStatus>('healthy');
   const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
   const [isTrendDrawerOpen, setIsTrendDrawerOpen] = useState<boolean>(false);
   const [isTheaterOpen, setIsTheaterOpen] = useState<boolean>(false);
   const [externalDraftPrompt, setExternalDraftPrompt] = useState<string>('');
+  const [dismissedExportKey, setDismissedExportKey] = useState<string | null>(null);
 
   const [activeBgJob, setActiveBgJob] = useState<ActiveBackgroundJobState | null>(null);
   const bgEsRef = useRef<EventSource | null>(null);
@@ -56,7 +64,7 @@ export default function App() {
   });
   syncWorkspaceRef.current = studio.syncActiveWorkspaceFromVault;
 
-  // Hydrate boolean-only Colab MCP connection status on mount
+  // Hydrate boolean-only Colab MCP status & live health dot on mount
   useEffect(() => {
     let active = true;
     void safeFetchJson<{ ok?: boolean; connected?: boolean }>('/api/auth/colab/status', {
@@ -65,6 +73,19 @@ export default function App() {
     }).then((res) => {
       if (active && res.ok && typeof res.data?.connected === 'boolean') {
         setColabConnected(res.data.connected);
+      }
+    });
+    void safeFetchJson<{
+      ok?: boolean;
+      configured?: { gemini?: boolean };
+    }>('/api/health', { method: 'GET' }).then((res) => {
+      if (!active) return;
+      if (!res.ok || !res.data?.ok) {
+        setHealthStatus('offline');
+      } else if (res.data.configured?.gemini) {
+        setHealthStatus('healthy');
+      } else {
+        setHealthStatus('degraded');
       }
     });
     return () => {
@@ -94,11 +115,27 @@ export default function App() {
     studio.setIsExportModalOpen(true);
   }, [studio]);
 
+  const activeExportKey = studio.isExporting
+    ? null
+    : studio.exportResult?.filename || studio.exportError || null;
+
   const handleDismissBgJob = useCallback(() => {
     bgEsRef.current?.close();
     bgEsRef.current = null;
     setActiveBgJob(null);
-  }, []);
+    if (activeExportKey) {
+      setDismissedExportKey(activeExportKey);
+    }
+  }, [activeExportKey]);
+
+  const handleDownloadFinishedExport = useCallback(() => {
+    if (!studio.exportResult) return;
+    triggerBlobDownload(
+      studio.exportResult.blob,
+      studio.exportResult.filename,
+      studio.exportResult.downloadUrl
+    );
+  }, [studio.exportResult]);
 
   // Launch non-blocking background SSE job so Voice Director chat never freezes
   const startBackgroundJob = useCallback(
@@ -243,11 +280,13 @@ export default function App() {
         activeProduct={brandVault.activeProduct}
         activeMode={studioMode}
         layersOpen={layersOpen}
+        healthStatus={healthStatus}
         onSelectMode={handleSelectMode}
         onToggleLayers={handleToggleLayers}
         onOpenVault={() => setIsVaultModalOpen(true)}
         onOpenTrends={() => setIsTrendDrawerOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenDiagnostics={() => setIsDiagnosticsOpen(true)}
       />
 
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -369,12 +408,28 @@ export default function App() {
         )}
       </main>
 
-      {/* Non-Blocking Floating Picture-in-Picture Background Render Window */}
+      {/* Non-Blocking Floating Picture-in-Picture Background Render & MP4 Export Window */}
       <FloatingMiniPreview
         job={activeBgJob}
+        backgroundExport={
+          studio.isExporting || (Boolean(activeExportKey) && activeExportKey !== dismissedExportKey)
+            ? {
+                isExporting: studio.isExporting,
+                progress: studio.exportProgress,
+                result: studio.exportResult,
+                error: studio.exportError,
+                productName: studio.project.brand.productName,
+                engineLabel:
+                  studio.exportRenderEngine === 'server_ffmpeg' && studio.capabilities.hasFfmpeg
+                    ? 'Server / E2B FFmpeg'
+                    : 'Browser WebCodecs',
+              }
+            : null
+        }
         elevated={studioMode !== 'auto' || layersOpen}
         onWatch={() => setIsTheaterOpen(true)}
         onDownloadMp4={handleOpenExport}
+        onSaveFinishedExport={handleDownloadFinishedExport}
         onDismiss={handleDismissBgJob}
       />
 
@@ -530,20 +585,28 @@ export default function App() {
         project={studio.project}
         qualityPreset={studio.exportQualityPreset}
         renderEngine={studio.exportRenderEngine}
-        hasFfmpeg={studio.capabilities.hasFfmpeg}
-        isMobileDevice={studio.isMobileDevice}
+        hasFfmpegServer={studio.capabilities.hasFfmpeg}
         hasHardwareEncoder={studio.hasHardwareEncoder}
-        onChangeQualityPreset={studio.setExportQualityPreset}
-        onChangeRenderEngine={studio.setExportRenderEngine}
+        onSelectQualityPreset={studio.setExportQualityPreset}
+        onSelectRenderEngine={studio.setExportRenderEngine}
         isExporting={studio.isExporting}
         progress={studio.exportProgress}
         result={studio.exportResult}
         error={studio.exportError}
-        onStartExport={() => void studio.handleStartExport()}
+        onStartExport={() => {
+          setDismissedExportKey(null);
+          void studio.handleStartExport();
+        }}
         onCancelExport={() => studio.exportAbortRef.current?.abort()}
+        onDownloadAgain={handleDownloadFinishedExport}
         onClose={() => studio.setIsExportModalOpen(false)}
         onDownloadProjectJson={studio.handleDownloadProjectJson}
-        onResetWorkspace={studio.handleResetWorkspace}
+      />
+
+      <LiveDiagnosticsModal
+        open={isDiagnosticsOpen}
+        onClose={() => setIsDiagnosticsOpen(false)}
+        onStatusChange={setHealthStatus}
       />
 
       <WorkspaceManagerModal

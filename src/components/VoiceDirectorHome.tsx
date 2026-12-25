@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  CheckCircle2,
   Mic,
   MicOff,
   Send,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { AudienceDiagnosis } from '../engine/audienceDiagnosis';
 import type { SparseScenePatch } from '../engine/directorPatcher';
 import type { InferredDirectorPlan } from '../engine/intentRouter';
 import type {
@@ -20,6 +24,13 @@ import type {
   TargetDurationSec,
   VisualDirectionMode,
 } from '../types/trailer';
+import {
+  describeMicPermissionError,
+  installMobileAudioUnlockListener,
+  speakDirectorWithFallback,
+  stopDirectorSpeech,
+  unlockMobileAudio,
+} from '../utils/mobileVoiceAudio';
 import { safeFetchJson } from '../utils/safeFetchJson';
 import { VoiceAvatarOrb, type VoiceAvatarState } from './VoiceAvatarOrb';
 
@@ -28,6 +39,7 @@ export interface VoiceDirectorTurn {
   role: 'user' | 'assistant';
   text: string;
   inferredSummary?: string;
+  audienceDiagnosis?: AudienceDiagnosis;
   suggestedMemory?: { polarity: 'M+' | 'M-'; lesson: string };
   memorySaved?: 'M+' | 'M-';
 }
@@ -39,7 +51,7 @@ interface BrowserSpeechRecognition {
   start: () => void;
   stop: () => void;
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev: { error?: string; message?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -79,11 +91,22 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
   const [turns, setTurns] = useState<VoiceDirectorTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [avatarState, setAvatarState] = useState<VoiceAvatarState>('idle');
-  const [speakReplies, setSpeakReplies] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(true);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [lastVoiceProvider, setLastVoiceProvider] = useState<string | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const lastProductIdRef = useRef(activeProduct.id);
+
+  // Unlock mobile audio automatically on the user's very first tap/interaction
+  useEffect(() => {
+    const cleanup = installMobileAudioUnlockListener();
+    return () => {
+      cleanup();
+      stopDirectorSpeech();
+    };
+  }, []);
 
   // Reset cleanly on isolated Brand Vault product switch
   useEffect(() => {
@@ -109,38 +132,20 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         setAvatarState('idle');
         return;
       }
-      setAvatarState('speaking');
-      try {
-        const res = await safeFetchJson<{ ok?: boolean; audioUrl?: string }>('/api/voice/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text.slice(0, 320) }),
-        });
-        if (res.ok && res.data?.audioUrl) {
-          const audio = new Audio(res.data.audioUrl);
-          audio.onended = () => setAvatarState('idle');
-          audio.onerror = () => setAvatarState('idle');
-          await audio.play();
-          return;
-        }
-      } catch {
-        // Fallback to Web Speech API
-      }
-
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(text.slice(0, 320));
-          utter.rate = 1.03;
-          utter.onend = () => setAvatarState('idle');
-          utter.onerror = () => setAvatarState('idle');
-          window.speechSynthesis.speak(utter);
-          return;
-        } catch {
-          // Ignore
-        }
-      }
-      setAvatarState('idle');
+      await speakDirectorWithFallback(text, {
+        onStart: (provider) => {
+          setAvatarState('speaking');
+          setLastVoiceProvider(
+            provider === 'telnyx'
+              ? 'Telnyx'
+              : provider === 'gemini_tts'
+                ? 'Gemini TTS'
+                : 'Web Speech'
+          );
+        },
+        onEnd: () => setAvatarState('idle'),
+        onBlocked: (note) => setVoiceNote(note),
+      });
     },
     [speakReplies]
   );
@@ -150,8 +155,10 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       const prompt = rawText.trim();
       if (!prompt) return;
 
+      void unlockMobileAudio();
       setDraft('');
       setVoiceNote(null);
+      setVoiceError(null);
       setTurns((prev) => [
         ...prev,
         { id: `u-${Date.now()}`, role: 'user', text: prompt },
@@ -164,6 +171,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         reply?: string;
         patches?: SparseScenePatch[];
         inferredPlan?: InferredDirectorPlan;
+        audienceDiagnosis?: AudienceDiagnosis;
         suggestedMemory?: { polarity: 'M+' | 'M-'; lesson: string };
         error?: string;
       }>('/api/director-chat', {
@@ -183,7 +191,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       const replyText =
         res.data?.reply ||
         res.error ||
-        `Got it — directing your ${activeProduct.name} video in the background now.`;
+        `Got it — Producer is building your ${activeProduct.name} cut in the background now.`;
       const plan = res.data?.inferredPlan;
 
       const inferredSummary = plan
@@ -197,11 +205,12 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
           role: 'assistant',
           text: replyText,
           inferredSummary,
+          audienceDiagnosis: res.data?.audienceDiagnosis,
           suggestedMemory: res.data?.suggestedMemory,
         },
       ]);
 
-      // Apply surgical patches immediately OR launch non-blocking background SSE job
+      // Producer runs asynchronously while Director chat stays 100% interactive
       if (res.data?.action === 'patch_scenes' && Array.isArray(res.data.patches) && res.data.patches.length > 0) {
         onApplyDirectorPatches(res.data.patches, replyText);
         onStartBackgroundJob(prompt, plan);
@@ -240,10 +249,20 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
     }
   }, [externalDraftPrompt, onClearExternalDraft, sendDirection]);
 
-  const handleToggleMic = () => {
+  const handleToggleMic = async () => {
+    await unlockMobileAudio();
+
     if (avatarState === 'listening') {
       recognitionRef.current?.stop();
       setAvatarState('idle');
+      return;
+    }
+
+    setVoiceError(null);
+    setVoiceNote(null);
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setVoiceError(describeMicPermissionError('SecurityError'));
       return;
     }
 
@@ -253,11 +272,26 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
     };
     const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setVoiceNote('Browser voice capture unavailable here — type your direction below.');
+      setVoiceError(
+        'Browser speech capture is not supported here. Check browser mic permissions in Health Diagnostics or type your brief below.'
+      );
       return;
     }
 
+    // Explicitly verify microphone permission before starting SpeechRecognition on mobile
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        for (const track of stream.getTracks()) track.stop();
+      } catch (err) {
+        setAvatarState('idle');
+        setVoiceError(describeMicPermissionError(err));
+        return;
+      }
+    }
+
     try {
+      stopDirectorSpeech();
       const rec = new SpeechRec();
       rec.continuous = false;
       rec.interimResults = false;
@@ -268,21 +302,31 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
           void sendDirection(transcript);
         }
       };
-      rec.onerror = () => {
+      rec.onerror = (ev) => {
         setAvatarState('idle');
-        setVoiceNote('Mic capture cancelled — tap Talk again or type below.');
+        setVoiceError(describeMicPermissionError(ev?.error || ev?.message || 'aborted'));
       };
       rec.onend = () => {
         setAvatarState((cur) => (cur === 'listening' ? 'idle' : cur));
       };
       recognitionRef.current = rec;
-      setVoiceNote(null);
       setAvatarState('listening');
       rec.start();
-    } catch {
+    } catch (err) {
       setAvatarState('idle');
-      setVoiceNote('Could not access microphone.');
+      setVoiceError(describeMicPermissionError(err));
     }
+  };
+
+  const handleToggleVoiceReplies = () => {
+    void unlockMobileAudio();
+    setSpeakReplies((prev) => {
+      if (prev) {
+        stopDirectorSpeech();
+        setAvatarState('idle');
+      }
+      return !prev;
+    });
   };
 
   const handleSaveMemory = async (turnId: string, polarity: 'M+' | 'M-', lesson: string) => {
@@ -302,9 +346,9 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
   return (
     <div
       data-testid="voice-director-home"
-      className="flex-1 min-h-0 relative blueprint-grid flex flex-col items-center justify-between overflow-hidden px-4 py-5 sm:py-8"
+      className="flex-1 min-h-0 relative blueprint-grid flex flex-col items-center justify-between overflow-hidden px-4 py-4 sm:py-6"
     >
-      {/* Subtle Top Context Line (Zero-Pill Architectural Metadata) */}
+      {/* Subtle Top Context Line */}
       <div className="w-full max-w-2xl flex items-center justify-between text-xs text-[#6E7E7B] shrink-0">
         <div className="flex items-center gap-2 min-w-0 truncate">
           <span className="text-[#E6EDE8] font-medium truncate">{activeProduct.name}</span>
@@ -318,7 +362,8 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
 
         <button
           type="button"
-          onClick={() => setSpeakReplies((v) => !v)}
+          data-testid="voice-replies-toggle"
+          onClick={handleToggleVoiceReplies}
           className="h-7 px-2.5 rounded-md hover:bg-[#182023] text-[#BFC9C1] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
         >
           {speakReplies ? (
@@ -326,17 +371,23 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
           ) : (
             <VolumeX className="w-3.5 h-3.5 text-[#6E7E7B]" />
           )}
-          <span>{speakReplies ? 'Voice On' : 'Voice Off'}</span>
+          <span>
+            {speakReplies ? (lastVoiceProvider ? `Voice · ${lastVoiceProvider}` : 'Voice On') : 'Voice Off'}
+          </span>
         </button>
       </div>
 
-      {/* Center Stage: Geometric Living AI Voice Avatar + Compact Live Transcript */}
-      <div className="flex-1 min-h-0 w-full max-w-2xl flex flex-col items-center justify-center gap-5 overflow-hidden py-4">
+      {/* Center Stage: Geometric Living AI Voice Avatar + Compact Live Transcript & Diagnosis */}
+      <div
+        className={`flex-1 min-h-0 w-full max-w-2xl flex flex-col items-center justify-center overflow-hidden ${
+          turns.length > 0 ? 'gap-2.5 py-1.5' : 'gap-4 py-3'
+        }`}
+      >
         <div className="shrink-0">
           <VoiceAvatarOrb
             state={avatarState}
             size={turns.length > 0 ? 'md' : 'lg'}
-            onClick={handleToggleMic}
+            onClick={() => void handleToggleMic()}
           />
         </div>
 
@@ -346,14 +397,14 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
               Direct your next film
             </h1>
             <p className="text-sm text-[#6E7E7B] leading-relaxed">
-              Speak naturally or type a brief for {activeProduct.name}. Renders run in the
-              background so you never have to wait to keep directing.
+              Speak naturally or type a brief for {activeProduct.name}. Your Director diagnoses
+              retention while the Producer renders concise 15–35s Reels in the background.
             </p>
           </div>
         ) : (
           <div
             data-testid="voice-director-transcript"
-            className="w-full max-h-[240px] sm:max-h-[280px] overflow-y-auto space-y-2.5 px-1"
+            className="w-full flex-1 min-h-0 overflow-y-auto space-y-3 px-1"
           >
             {turns.map((turn) => (
               <div
@@ -361,15 +412,77 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
                 className={`flex ${turn.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[86%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  className={`max-w-[92%] sm:max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed space-y-2.5 ${
                     turn.role === 'user'
                       ? 'bg-[#1E282C] border border-[#BFC9C1]/15 text-[#E6EDE8]'
                       : 'bg-[#182023] border border-[#BFC9C1]/10 text-[#BFC9C1]'
                   }`}
                 >
                   <p>{turn.text}</p>
+
+                  {/* Concise 5-Persona Audience Diagnosis Card */}
+                  {turn.role === 'assistant' && turn.audienceDiagnosis && (
+                    <div
+                      data-testid="audience-diagnosis-card"
+                      className="rounded-xl bg-[#111618] border border-[#BFC9C1]/12 p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#BFC9C1]/10">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#BFC9C1]">
+                          5-Persona Audience Diagnosis
+                        </span>
+                        <div className="flex items-center gap-3 font-mono tabular-nums text-[11px]">
+                          <span className="text-[#FF9E6D] font-semibold">
+                            Hook {turn.audienceDiagnosis.hookScorePct}%
+                          </span>
+                          <span className="text-[#6E7E7B]">
+                            Drop-off {turn.audienceDiagnosis.dropOffSec.toFixed(1)}s
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {turn.audienceDiagnosis.personas.map((p) => (
+                          <div
+                            key={p.id}
+                            className="flex items-start gap-1.5 text-[11px] leading-snug text-[#BFC9C1]/90"
+                          >
+                            {p.verdict === 'holds' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5 text-[#F4835B] shrink-0 mt-0.5" />
+                            )}
+                            <span className="min-w-0">
+                              <strong className="text-[#E6EDE8] font-medium">{p.persona}:</strong>{' '}
+                              <span className="text-[#BFC9C1]/80">{p.reaction}</span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-2 border-t border-[#BFC9C1]/10 space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#6E7E7B]">
+                          Top 2 Fixes
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {turn.audienceDiagnosis.topFixes.map((fix) => (
+                            <button
+                              key={fix.id}
+                              type="button"
+                              data-testid={`diagnosis-fix-${fix.id}`}
+                              onClick={() => void sendDirection(fix.actionPrompt)}
+                              className="px-2.5 py-1 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#F4835B]/35 text-[11px] font-medium text-[#FFF1DC] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Sparkles className="w-3 h-3 text-[#FF9E6D] shrink-0" />
+                              <span>{fix.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {turn.role === 'assistant' && (turn.inferredSummary || turn.suggestedMemory) && (
-                    <div className="mt-2 pt-2 border-t border-[#BFC9C1]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E7E7B]">
+                    <div className="pt-2 border-t border-[#BFC9C1]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E7E7B]">
                       {turn.inferredSummary && (
                         <span className="font-mono">{turn.inferredSummary}</span>
                       )}
@@ -422,14 +535,14 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       </div>
 
       {/* Bottom Interaction Dock: Single Prominent Push-to-Talk Mic + Clean Text Input */}
-      <div className="w-full max-w-2xl space-y-3 shrink-0">
-        {/* Prominent Push-to-Talk Voice Button */}
+      <div className="w-full max-w-2xl space-y-2.5 shrink-0">
+        {/* Prominent Push-to-Talk Voice Button + Clear Permission Feedback */}
         <div className="flex flex-col items-center gap-2">
           <button
             type="button"
             data-testid="push-to-talk-btn"
-            onClick={handleToggleMic}
-            className={`h-12 px-7 rounded-full text-sm font-semibold inline-flex items-center gap-2.5 cursor-pointer transition-all ${
+            onClick={() => void handleToggleMic()}
+            className={`h-11 px-7 rounded-full text-sm font-semibold inline-flex items-center gap-2.5 cursor-pointer transition-all ${
               avatarState === 'listening'
                 ? 'btn-ember ring-4 ring-[#F4835B]/25'
                 : 'btn-ember'
@@ -448,8 +561,19 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
             )}
           </button>
 
-          {voiceNote && (
-            <p className="text-xs text-[#FF9E6D]">{voiceNote}</p>
+          {voiceError && (
+            <div
+              role="alert"
+              data-testid="voice-mic-error"
+              className="w-full max-w-lg px-3.5 py-2 rounded-xl bg-[#2A1916] border border-[#F4835B]/45 text-xs text-[#FFF1DC] flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-[#F4835B] shrink-0 mt-0.5" />
+              <span>{voiceError}</span>
+            </div>
+          )}
+
+          {!voiceError && voiceNote && (
+            <p className="text-xs text-[#FF9E6D] text-center">{voiceNote}</p>
           )}
         </div>
 
@@ -482,7 +606,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         {/* Quiet 1-Line Quick Prompt Starters */}
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[#6E7E7B]">
           {[
-            `30s vertical launch reel for ${activeProduct.name}`,
+            `25s vertical launch reel for ${activeProduct.name}`,
             'Make Scene 2 faster and zoom tighter',
             'Photoreal 3D studio hero reveal on L4 GPU',
           ].map((example) => (

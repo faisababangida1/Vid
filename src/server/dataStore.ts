@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanPublicDomain, sanitizeBrandClosingCopy } from '../engine/brandUtils';
@@ -16,12 +17,15 @@ import { normalizeHex } from './clients';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const BRAND_DATA_DIR = path.resolve(__dirname, '..', '..', 'data');
+export const SOURCE_DATA_DIR = path.resolve(__dirname, '..', '..', 'data');
+export const BRAND_DATA_DIR = process.env.VERCEL
+  ? path.resolve(os.tmpdir(), 'pulsecut-data')
+  : SOURCE_DATA_DIR;
 export const BRAND_ASSETS_DIR = path.resolve(BRAND_DATA_DIR, 'brand-assets');
 export const BRAND_KIT_FILE = path.resolve(BRAND_DATA_DIR, 'brand-kit.json');
-export const BRAND_KIT_EXAMPLE_FILE = path.resolve(BRAND_DATA_DIR, 'brand-kit.example.json');
+export const BRAND_KIT_EXAMPLE_FILE = path.resolve(SOURCE_DATA_DIR, 'brand-kit.example.json');
 export const WORKSPACES_FILE = path.resolve(BRAND_DATA_DIR, 'workspaces.json');
-export const WORKSPACES_EXAMPLE_FILE = path.resolve(BRAND_DATA_DIR, 'workspaces.example.json');
+export const WORKSPACES_EXAMPLE_FILE = path.resolve(SOURCE_DATA_DIR, 'workspaces.example.json');
 
 export const BRAND_ASSET_FILE_RE = /^[a-z0-9_-]{4,64}\.(png|jpg|jpeg|webp|gif)$/i;
 

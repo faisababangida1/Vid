@@ -108,16 +108,19 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
       aria-modal="true"
       aria-labelledby="trend-radar-title"
       data-testid="trend-radar-drawer"
-      className="fixed inset-0 z-50 bg-black/70 flex justify-end"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex justify-end"
     >
-      <div className="w-full max-w-xl h-full bg-[#0D111A] border-l border-[#1E2636] flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#1A2232] flex items-center justify-between gap-3">
+      <div className="w-full max-w-xl h-full bg-[#182023] border-l border-[#BFC9C1]/14 flex flex-col overflow-hidden text-[#BFC9C1]">
+        <div className="px-5 py-4 border-b border-[#BFC9C1]/10 bg-[#111618] flex items-center justify-between gap-3">
           <div>
-            <h2 id="trend-radar-title" className="text-base font-semibold text-slate-100 flex items-center gap-2">
-              <Radar className="w-4 h-4 text-blue-400" />
-              Trend Radar & Style Distillation
+            <h2 id="trend-radar-title" className="font-display text-base font-semibold text-[#E6EDE8] flex items-center gap-2">
+              <Radar className="w-4 h-4 text-[#FF9E6D]" />
+              Trend Radar &amp; Style Distillation
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#6E7E7B] mt-0.5">
               Nimble discovery · E2B pacing extraction · Isolated to {activeProduct.name}
             </p>
           </div>
@@ -125,7 +128,7 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
             type="button"
             aria-label="Close Trend Radar"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#171E2C] cursor-pointer"
+            className="p-1.5 rounded-lg text-[#6E7E7B] hover:text-[#E6EDE8] hover:bg-[#1E282C] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -135,10 +138,10 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
           {/* Section 1: Nimble Niche Trend Discovery */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-slate-200">
+              <h3 className="text-xs font-semibold text-[#E6EDE8]">
                 1. Discover Trending Niche Hooks
               </h3>
-              {providerLabel && <span className="text-[11px] text-slate-400">{providerLabel}</span>}
+              {providerLabel && <span className="text-[11px] text-[#6E7E7B]">{providerLabel}</span>}
             </div>
             <div className="flex gap-2">
               <input
@@ -146,14 +149,14 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
                 value={nicheInput}
                 onChange={(e) => setNicheInput(e.target.value)}
                 placeholder={`Niche (default: ${activeProduct.tagline.slice(0, 40)}...)`}
-                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
               />
               <button
                 type="button"
                 data-testid="trend-discover-btn"
                 disabled={discovering}
                 onClick={handleDiscover}
-                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 rounded-lg btn-ember disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radar className="w-3.5 h-3.5" />}
                 Discover Trends
@@ -165,23 +168,23 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
                 {trends.map((item) => (
                   <div
                     key={item.id}
-                    className="p-3.5 rounded-xl bg-[#111724] border border-[#1E2738] space-y-2"
+                    className="p-3.5 rounded-xl bg-[#111618] border border-[#BFC9C1]/12 space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#6E7E7B] font-mono tabular-nums">
                       <span>
                         {item.platform.replace('_', ' ')} · {item.viewsLabel} · {item.engagementRate}
                       </span>
                       <span>{item.avgCutSec.toFixed(1)}s avg cut</span>
                     </div>
-                    <div className="text-sm font-medium text-slate-100">{item.title}</div>
-                    <p className="text-xs text-slate-300 leading-relaxed">“{item.hookText}”</p>
+                    <div className="text-sm font-medium text-[#E6EDE8]">{item.title}</div>
+                    <p className="text-xs text-[#BFC9C1] leading-relaxed">“{item.hookText}”</p>
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
                         data-testid={`trend-distill-${item.id}`}
                         disabled={analyzing}
                         onClick={() => handleAnalyzeReference(item.url, item.hookText, true)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#1A2438] hover:bg-[#23314C] text-xs text-blue-200 font-medium cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#F4835B]/35 text-xs text-[#FFF1DC] font-medium cursor-pointer whitespace-nowrap"
                       >
                         Distill into StyleBible
                       </button>
@@ -189,11 +192,11 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
                         type="button"
                         onClick={() => {
                           onApplyHookToChat(
-                            `Direct a 30s vertical video for ${activeProduct.name} using this winning hook rhythm (${item.avgCutSec.toFixed(1)}s cuts, ${item.dominantRenderMode}): "${item.hookText}"`
+                            `Direct a 25s vertical video for ${activeProduct.name} using this winning hook rhythm (${item.avgCutSec.toFixed(1)}s cuts, ${item.dominantRenderMode}): "${item.hookText}"`
                           );
                           onClose();
                         }}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#26324A] hover:bg-[#172031] text-xs text-slate-200 cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-lg border border-[#BFC9C1]/14 hover:bg-[#1E282C] text-xs text-[#BFC9C1] cursor-pointer whitespace-nowrap"
                       >
                         Use Hook in Chat
                       </button>
@@ -205,11 +208,11 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
           </section>
 
           {/* Section 2: E2B Reference Video URL Extractor */}
-          <section className="space-y-3 pt-4 border-t border-[#1A2232]">
-            <h3 className="text-xs font-semibold text-slate-200">
+          <section className="space-y-3 pt-4 border-t border-[#BFC9C1]/10">
+            <h3 className="text-xs font-semibold text-[#E6EDE8]">
               2. Extract Pacing from Any Public Reference URL
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-[#6E7E7B]">
               Paste a public TikTok, Instagram Reel, or YouTube Shorts link. E2B extracts cut cadence and silence drops safely so Gemini updates {activeProduct.name}&apos;s StyleBible.
             </p>
             <div className="flex gap-2">
@@ -218,14 +221,14 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
                 value={referenceUrl}
                 onChange={(e) => setReferenceUrl(e.target.value)}
                 placeholder="https://www.tiktok.com/@creator/video/..."
-                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
               />
               <button
                 type="button"
                 data-testid="trend-analyze-url-btn"
                 disabled={analyzing || !referenceUrl.trim()}
                 onClick={() => handleAnalyzeReference(referenceUrl, undefined, true)}
-                className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-2 rounded-lg btn-ember disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 {analyzing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 Distill StyleBible
@@ -234,7 +237,7 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
           </section>
 
           {errorMsg && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+            <div className="p-3 rounded-lg bg-[#2A1916] border border-[#F4835B]/45 text-xs text-[#FFF1DC]">
               {errorMsg}
             </div>
           )}
@@ -251,23 +254,23 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
           {distilled && (
             <section
               data-testid="trend-distilled-result"
-              className="p-4 rounded-xl bg-[#111724] border border-[#223047] space-y-3"
+              className="p-4 rounded-xl bg-[#111618] border border-[#BFC9C1]/12 space-y-3"
             >
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-100">
+                <span className="font-semibold text-[#E6EDE8]">
                   Distilled StyleBible ({distilled.platform})
                 </span>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                <span className="font-mono text-[11px] text-[#6E7E7B] tabular-nums">
                   {distilled.avgCutSec.toFixed(1)}s cuts · {distilled.silenceDropMs}ms silence drop
                 </span>
               </div>
-              <p className="text-xs text-slate-300 leading-relaxed">{distilled.hookFormula}</p>
+              <p className="text-xs text-[#BFC9C1] leading-relaxed">{distilled.hookFormula}</p>
               <div className="space-y-1.5">
                 {distilled.retentionRules.map((r, i) => (
-                  <div key={i} className="text-xs text-slate-300 flex items-start gap-2">
+                  <div key={i} className="text-xs text-[#BFC9C1] flex items-start gap-2">
                     <span
                       className={`font-mono font-semibold shrink-0 ${
-                        r.polarity === 'M+' ? 'text-emerald-400' : 'text-amber-400'
+                        r.polarity === 'M+' ? 'text-[#FF9E6D]' : 'text-[#6E7E7B]'
                       }`}
                     >
                       {r.polarity}
@@ -276,7 +279,7 @@ export const TrendRadarDrawer: React.FC<TrendRadarDrawerProps> = ({
                   </div>
                 ))}
               </div>
-              <div className="text-[11px] text-slate-500 flex items-center gap-1">
+              <div className="text-[11px] text-[#6E7E7B] flex items-center gap-1">
                 <ExternalLink className="w-3 h-3" />
                 <span className="truncate">{distilled.sourceUrl}</span>
               </div>

@@ -75,19 +75,19 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
       aria-modal="true"
       aria-label="Brand Kit and Company Workspaces"
       data-testid="brand-workspace-drawer"
-      className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs"
     >
       <div className="flex-1" onClick={onClose} aria-hidden="true" />
-      <aside className="w-full max-w-md h-full bg-[#0C1018] border-l border-[#1E2738] shadow-2xl flex flex-col overflow-hidden">
+      <aside className="w-full max-w-md h-full bg-[#182023] border-l border-[#BFC9C1]/14 shadow-2xl flex flex-col overflow-hidden text-[#BFC9C1]">
         {/* Drawer Header */}
-        <div className="px-4 py-3.5 bg-[#101622] border-b border-[#1E2738] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3.5 bg-[#111618] border-b border-[#BFC9C1]/10 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <Building2 className="w-4 h-4 text-[#FF9E6D] shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-slate-100 truncate">
+              <h2 className="font-display text-sm font-semibold text-[#E6EDE8] truncate">
                 Brand Kit &amp; Workspaces
               </h2>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-[11px] text-[#6E7E7B] truncate">
                 {activeWorkspace.productName} · {cleanPublicDomain(brand.publicDomain || activeWorkspace.domain)}
               </p>
             </div>
@@ -97,7 +97,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
             aria-label="Close Brand and Workspaces drawer"
             data-testid="close-brand-drawer-btn"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-[#1A2232] cursor-pointer"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#6E7E7B] hover:text-[#E6EDE8] hover:bg-[#1E282C] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -110,7 +110,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
             <div className="flex items-center justify-between">
               <label
                 htmlFor="drawer-workspace-select"
-                className="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                className="text-[11px] font-semibold uppercase tracking-wider text-[#6E7E7B]"
               >
                 Active Company Workspace
               </label>
@@ -121,7 +121,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                   onClose();
                   onOpenFullWorkspaceManager();
                 }}
-                className="text-[11px] font-medium text-sky-400 hover:text-sky-300 flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-medium text-[#FF9E6D] hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <Settings2 className="w-3.5 h-3.5" />
                 Manage All ({workspaces.length})
@@ -132,7 +132,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
               data-testid="drawer-workspace-select"
               value={activeWorkspace.id}
               onChange={(e) => onSelectWorkspace(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg bg-[#090C12] border border-[#243047] text-xs font-medium text-slate-100 focus:outline-none focus:border-blue-500 cursor-pointer"
+              className="w-full h-10 px-3 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs font-medium text-[#E6EDE8] focus:outline-none focus:border-[#F4835B] cursor-pointer"
             >
               {workspaces.map((ws) => (
                 <option key={ws.id} value={ws.id}>
@@ -143,9 +143,9 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
           </section>
 
           {/* Section 2: Brand Identity & Website */}
-          <section className="space-y-3 pt-3 border-t border-[#1A2232]">
+          <section className="space-y-3 pt-3 border-t border-[#BFC9C1]/10">
             <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E7E7B]">
                 Brand Identity
               </h3>
               {isBrandSaved && (
@@ -157,16 +157,16 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Brand Name</label>
+                <label className="block text-[11px] text-[#6E7E7B] mb-1">Brand Name</label>
                 <input
                   type="text"
                   value={brand.productName}
                   onChange={(e) => onUpdateBrand({ productName: e.target.value })}
-                  className="w-full h-9 px-2.5 rounded-lg bg-[#090C12] border border-[#243047] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">Public Domain</label>
+                <label className="block text-[11px] text-[#6E7E7B] mb-1">Public Domain</label>
                 <input
                   type="text"
                   value={brand.publicDomain || cleanPublicDomain(brand.url)}
@@ -177,13 +177,13 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                     })
                   }
                   placeholder="nguru.org"
-                  className="w-full h-9 px-2.5 rounded-lg bg-[#090C12] border border-[#243047] text-xs font-mono text-emerald-300 focus:outline-none focus:border-blue-500"
+                  className="w-full h-9 px-2.5 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs font-mono text-[#FF9E6D] focus:outline-none focus:border-[#F4835B]"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-[#6E7E7B] mb-1">
                 Voiceover Pronunciation (off-screen TTS only)
               </label>
               <input
@@ -191,7 +191,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                 value={brand.spokenPronunciation || ''}
                 onChange={(e) => onUpdateBrand({ spokenPronunciation: e.target.value })}
                 placeholder="En-goo-roo"
-                className="w-full h-9 px-2.5 rounded-lg bg-[#090C12] border border-[#243047] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                className="w-full h-9 px-2.5 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]"
               />
             </div>
 
@@ -202,18 +202,18 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://nguru.org"
-                className="flex-1 h-9 px-2.5 rounded-lg bg-[#090C12] border border-[#243047] text-xs text-slate-200 focus:outline-none focus:border-blue-500"
+                className="flex-1 h-9 px-2.5 rounded-lg bg-[#111618] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]"
               />
               <button
                 type="button"
                 disabled={isExtractingBrand}
                 onClick={() => void onExtractBrand(urlInput)}
-                className="px-3 h-9 rounded-lg bg-[#162033] hover:bg-[#1E2B44] border border-[#2B3B58] text-xs font-medium text-slate-200 flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                className="px-3 h-9 rounded-lg bg-[#111618] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-xs font-medium text-[#E6EDE8] flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
               >
                 {isExtractingBrand ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF9E6D]" />
                 ) : (
-                  <Globe className="w-3.5 h-3.5 text-sky-400" />
+                  <Globe className="w-3.5 h-3.5 text-[#FF9E6D]" />
                 )}
                 Scan
               </button>
@@ -221,11 +221,11 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
           </section>
 
           {/* Section 3: Local Visual Casting & Setting */}
-          <section className="space-y-2 pt-3 border-t border-[#1A2232]">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+          <section className="space-y-2 pt-3 border-t border-[#BFC9C1]/10">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#FF9E6D]">
               Local Visual Casting &amp; Setting
             </label>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
+            <p className="text-[11px] text-[#6E7E7B] leading-relaxed">
               Automatically injected into every Omni video &amp; Nano Banana still prompt so visuals always match your real audience.
             </p>
             <textarea
@@ -233,18 +233,18 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
               data-testid="drawer-casting-textarea"
               value={brand.visualCastingAndSetting || activeWorkspace.visualCastingAndSetting || ''}
               onChange={(e) => onUpdateBrand({ visualCastingAndSetting: e.target.value })}
-              className="w-full p-2.5 rounded-lg bg-[#090C12] border border-emerald-500/35 text-xs text-slate-100 leading-relaxed focus:outline-none focus:border-emerald-400 resize-none"
+              className="w-full p-2.5 rounded-lg bg-[#111618] border border-[#F4835B]/35 text-xs text-[#E6EDE8] leading-relaxed focus:outline-none focus:border-[#F4835B] resize-none"
             />
           </section>
 
           {/* Section 4: Logo & Palette */}
-          <section className="space-y-3 pt-3 border-t border-[#1A2232]">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <section className="space-y-3 pt-3 border-t border-[#BFC9C1]/10">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E7E7B]">
               Logo &amp; Brand Colors
             </h3>
 
-            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#090C12] border border-[#1E2738]">
-              <div className="w-12 h-12 rounded-lg bg-[#121826] border border-[#253147] flex items-center justify-center overflow-hidden shrink-0">
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#111618] border border-[#BFC9C1]/12">
+              <div className="w-12 h-12 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 flex items-center justify-center overflow-hidden shrink-0">
                 {brand.cleanedLogoDataUrl || brand.logoUrl ? (
                   <img
                     src={brand.cleanedLogoDataUrl || brand.logoUrl}
@@ -252,16 +252,16 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                     className="w-full h-full object-contain p-1"
                   />
                 ) : (
-                  <span className="text-sm font-bold text-emerald-400">
+                  <span className="text-sm font-bold text-[#FF9E6D]">
                     {(brand.productName || 'P').charAt(0)}
                   </span>
                 )}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-medium text-slate-200 truncate">
+                <div className="text-xs font-medium text-[#E6EDE8] truncate">
                   {brand.cleanedLogoDataUrl || brand.logoUrl ? 'Brand Logo Active' : 'No Logo Uploaded'}
                 </div>
-                <div className="text-[11px] text-slate-500">
+                <div className="text-[11px] text-[#6E7E7B]">
                   PNG/SVG auto-cleaned for closing card
                 </div>
               </div>
@@ -279,9 +279,9 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => logoInputRef.current?.click()}
-                className="px-3 h-9 rounded-lg bg-[#162033] hover:bg-[#1E2B44] border border-[#2B3B58] text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="px-3 h-9 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/15 text-xs font-medium text-[#E6EDE8] flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <Upload className="w-3.5 h-3.5 text-sky-400" />
+                <Upload className="w-3.5 h-3.5 text-[#FF9E6D]" />
                 Logo
               </button>
             </div>
@@ -296,17 +296,17 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
               ).map(({ key, label }) => (
                 <div
                   key={key}
-                  className="p-2 rounded-lg bg-[#090C12] border border-[#1E2738] flex items-center gap-2"
+                  className="p-2 rounded-lg bg-[#111618] border border-[#BFC9C1]/12 flex items-center gap-2"
                 >
                   <input
                     type="color"
-                    value={brand[key] || '#10B981'}
+                    value={brand[key] || '#F4835B'}
                     onChange={(e) => onUpdateBrand({ [key]: e.target.value.toUpperCase() })}
-                    className="w-6 h-6 rounded border border-[#2B3B58] bg-transparent cursor-pointer shrink-0"
+                    className="w-6 h-6 rounded border border-[#BFC9C1]/20 bg-transparent cursor-pointer shrink-0"
                   />
                   <div className="min-w-0">
-                    <div className="text-[10px] text-slate-400">{label}</div>
-                    <div className="text-[10px] font-mono text-slate-200 truncate">
+                    <div className="text-[10px] text-[#6E7E7B]">{label}</div>
+                    <div className="text-[10px] font-mono text-[#E6EDE8] truncate">
                       {brand[key]}
                     </div>
                   </div>
@@ -316,9 +316,9 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
           </section>
 
           {/* Section 5: Tagged Real UI Screenshots */}
-          <section className="space-y-2.5 pt-3 border-t border-[#1A2232]">
+          <section className="space-y-2.5 pt-3 border-t border-[#BFC9C1]/10">
             <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E7E7B]">
                 Tagged UI Screenshots ({brand.screenshots.length})
               </h3>
               <input
@@ -337,15 +337,15 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => shotsInputRef.current?.click()}
-                className="px-2.5 h-8 rounded-lg bg-[#162033] hover:bg-[#1E2B44] border border-[#2B3B58] text-[11px] font-medium text-sky-300 flex items-center gap-1 cursor-pointer"
+                className="px-2.5 h-8 rounded-lg bg-[#111618] hover:bg-[#1E282C] border border-[#F4835B]/35 text-[11px] font-medium text-[#FFF1DC] flex items-center gap-1 cursor-pointer"
               >
-                <ImagePlus className="w-3.5 h-3.5" />
+                <ImagePlus className="w-3.5 h-3.5 text-[#FF9E6D]" />
                 Add UI
               </button>
             </div>
 
             {brand.screenshots.length === 0 ? (
-              <p className="text-[11px] text-slate-500 bg-[#090C12] border border-[#1A2232] rounded-lg p-3">
+              <p className="text-[11px] text-[#6E7E7B] bg-[#111618] border border-[#BFC9C1]/10 rounded-lg p-3">
                 Upload real product screenshots and tag them to a workflow so they appear at the exact matching beat.
               </p>
             ) : (
@@ -353,19 +353,19 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                 {brand.screenshots.map((shot: UploadedScreenshot) => (
                   <div
                     key={shot.id}
-                    className="p-2 rounded-lg bg-[#090C12] border border-[#1E2738] flex items-center gap-2.5"
+                    className="p-2 rounded-lg bg-[#111618] border border-[#BFC9C1]/12 flex items-center gap-2.5"
                   >
                     <img
                       src={shot.dataUrl}
                       alt={shot.name}
-                      className="w-10 h-14 object-cover rounded border border-[#243047] shrink-0"
+                      className="w-10 h-14 object-cover rounded border border-[#BFC9C1]/14 shrink-0"
                     />
                     <div className="flex-1 min-w-0 space-y-1">
-                      <div className="text-[11px] text-slate-200 truncate">{shot.name}</div>
+                      <div className="text-[11px] text-[#E6EDE8] truncate">{shot.name}</div>
                       <select
                         value={shot.featureTag || 'general'}
                         onChange={(e) => onUpdateScreenshotTag(shot.id, e.target.value)}
-                        className="w-full h-7 px-2 rounded bg-[#101624] border border-[#243047] text-[10px] font-mono text-emerald-300 focus:outline-none"
+                        className="w-full h-7 px-2 rounded bg-[#182023] border border-[#BFC9C1]/14 text-[10px] font-mono text-[#FF9E6D] focus:outline-none"
                       >
                         <option value="general">general (overview)</option>
                         {featureTagOptions.map((f) => (
@@ -379,7 +379,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
                       type="button"
                       aria-label={`Remove screenshot ${shot.name}`}
                       onClick={() => onRemoveScreenshot(shot.id)}
-                      className="p-1.5 text-slate-500 hover:text-red-400 cursor-pointer"
+                      className="p-1.5 text-[#6E7E7B] hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -391,11 +391,11 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
         </div>
 
         {/* Drawer Footer */}
-        <div className="px-4 py-3 bg-[#101622] border-t border-[#1E2738] flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-3 bg-[#111618] border-t border-[#BFC9C1]/10 flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-3 h-10 rounded-lg bg-[#161F30] hover:bg-[#1E2A40] border border-[#28354D] text-xs font-medium text-slate-200 cursor-pointer"
+            className="px-3 h-10 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/14 text-xs font-medium text-[#BFC9C1] cursor-pointer"
           >
             Done
           </button>
@@ -404,7 +404,7 @@ export const BrandWorkspaceDrawer: React.FC<BrandWorkspaceDrawerProps> = ({
             data-testid="drawer-save-brand-btn"
             disabled={isSaving}
             onClick={() => void handleSave()}
-            className="px-4 h-10 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
+            className="px-4 h-10 rounded-lg btn-ember disabled:opacity-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
             Save Brand Kit

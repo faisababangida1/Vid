@@ -15,17 +15,21 @@ export const STUDIO_MODES: Array<{
   { id: 'studio_3d', label: '3D Studio', shortLabel: '3D Studio' },
 ];
 
+import type { HealthDotStatus } from './LiveDiagnosticsModal';
+
 interface StudioHeaderProps {
   activeCompany: CompanyEntity;
   activeSubBrand: SubBrandEntity;
   activeProduct: ProductEntity;
   activeMode: StudioWorkspaceMode;
   layersOpen: boolean;
+  healthStatus?: HealthDotStatus;
   onSelectMode: (mode: StudioWorkspaceMode) => void;
   onToggleLayers: () => void;
   onOpenVault: () => void;
   onOpenTrends: () => void;
   onOpenSettings: () => void;
+  onOpenDiagnostics: () => void;
 }
 
 export const StudioHeader: React.FC<StudioHeaderProps> = ({
@@ -34,12 +38,21 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
   activeProduct,
   activeMode,
   layersOpen,
+  healthStatus = 'healthy',
   onSelectMode,
   onToggleLayers,
   onOpenVault,
   onOpenTrends,
   onOpenSettings,
+  onOpenDiagnostics,
 }) => {
+  const dotColor =
+    healthStatus === 'offline'
+      ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.65)]'
+      : healthStatus === 'degraded'
+        ? 'bg-[#FF9E6D] shadow-[0_0_8px_rgba(255,158,109,0.55)]'
+        : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.55)]';
+
   return (
     <header className="shrink-0 bg-[#111618]/95 backdrop-blur-sm border-b border-[#BFC9C1]/[0.08]">
       <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-4">
@@ -97,7 +110,7 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
           })}
         </nav>
 
-        {/* Right: Quiet Utility Controls (Opt-in Layers, Trends, Settings) */}
+        {/* Right: Quiet Utility Controls (Opt-in Layers, Trends, Settings, Discreet Health Dot) */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -137,6 +150,17 @@ export const StudioHeader: React.FC<StudioHeaderProps> = ({
             className="h-8 w-8 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/12 text-[#BFC9C1] hover:text-[#E6EDE8] inline-flex items-center justify-center cursor-pointer transition-colors"
           >
             <Settings className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="health-dot-btn"
+            aria-label="Live System and Voice Diagnostics"
+            title="Live API & Mic/Audio Diagnostics"
+            onClick={onOpenDiagnostics}
+            className="h-8 w-8 rounded-lg bg-[#182023] hover:bg-[#1E282C] border border-[#BFC9C1]/12 inline-flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <span className={`w-2 h-2 rounded-full ${dotColor}`} aria-hidden="true" />
           </button>
         </div>
       </div>

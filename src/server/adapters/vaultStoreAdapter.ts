@@ -12,10 +12,10 @@ import type {
   TasteMemoryItem,
   VaultHierarchy,
 } from '../../types/trailer';
-import { BRAND_DATA_DIR, readPersistedWorkspaces } from '../dataStore';
+import { BRAND_DATA_DIR, SOURCE_DATA_DIR, readPersistedWorkspaces } from '../dataStore';
 
 export const VAULT_FILE = path.resolve(BRAND_DATA_DIR, 'vault.json');
-export const VAULT_EXAMPLE_FILE = path.resolve(BRAND_DATA_DIR, 'vault.example.json');
+export const VAULT_EXAMPLE_FILE = path.resolve(SOURCE_DATA_DIR, 'vault.example.json');
 export const VOYAGE_EMBEDDING_MODEL = 'voyage-3.5-lite';
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,64}$/;
 

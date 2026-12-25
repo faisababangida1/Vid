@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { buildAudienceDiagnosis } from '../../engine/audienceDiagnosis';
 import {
   buildDeterministicFastPatches,
   type SparseScenePatch,
@@ -30,8 +31,8 @@ export function createDirectorChatRouter(): Router {
   /**
    * Conversational Creative Director endpoint:
    * - Automatically loads the active Product's isolated Brand Vault + StyleBible + top-K M+/M- taste memory.
-   * - Auto-routes casual voice/text prompts into duration, aspectRatio, pacing, and per-beat renderMode.
-   * - Asks at most 1-2 short questions when truly ambiguous.
+   * - Auto-routes casual voice/text prompts into concise 15-35s default Reels, aspectRatio, pacing, and renderMode.
+   * - Returns a concise 5-persona audience diagnosis (hook %, drop-off second, top 2 fixes) while Producer runs async.
    * - Produces surgical SparseScenePatch[] edits so untouched scenes stay 100% intact.
    */
   router.post('/api/director-chat', chatLimiter, async (req: Request, res: Response) => {
@@ -40,6 +41,10 @@ export function createDirectorChatRouter(): Router {
         message?: string;
         productId?: string;
         scenes?: DirectorScene[];
+        durationSec?: TargetDurationSec;
+        aspectRatio?: AspectRatioPreset;
+        contentMode?: ContentMode;
+        visualDirection?: VisualDirectionMode;
         defaults?: {
           durationSec?: TargetDurationSec;
           aspectRatio?: AspectRatioPreset;
@@ -60,10 +65,19 @@ export function createDirectorChatRouter(): Router {
       const scenes = Array.isArray(body.scenes) ? body.scenes : [];
 
       const plan = inferDirectorIntent(message, {
-        durationSec: body.defaults?.durationSec || 30,
-        aspectRatio: body.defaults?.aspectRatio || '9:16',
-        contentMode: body.defaults?.contentMode || 'product_showcase',
-        visualDirection: body.defaults?.visualDirection || 'luxury_editorial',
+        durationSec: body.defaults?.durationSec || body.durationSec || 30,
+        aspectRatio: body.defaults?.aspectRatio || body.aspectRatio || '9:16',
+        contentMode: body.defaults?.contentMode || body.contentMode || 'product_showcase',
+        visualDirection: body.defaults?.visualDirection || body.visualDirection || 'luxury_editorial',
+      });
+
+      const audienceDiagnosis = buildAudienceDiagnosis({
+        prompt: message,
+        productName: active.product.name,
+        audienceProfile: active.product.audienceProfile,
+        scenes,
+        durationSec: plan.targetDurationSec,
+        aspectRatio: plan.aspectRatio,
       });
 
       const memoryMatches = await queryIsolatedTasteMemory({
@@ -82,6 +96,7 @@ export function createDirectorChatRouter(): Router {
           reply: `Got it for ${active.product.name}. Before I cut the timeline, two quick choices:\n1. ${plan.clarifyingQuestions[0]}\n2. ${plan.clarifyingQuestions[1]}`,
           clarifyingQuestions: plan.clarifyingQuestions,
           inferredPlan: plan,
+          audienceDiagnosis,
           memoryApplied: memoryMatches.map((m) => ({ polarity: m.polarity, lesson: m.lesson })),
         });
         return;
@@ -98,9 +113,10 @@ export function createDirectorChatRouter(): Router {
           res.json({
             ok: true,
             action: 'patch_scenes',
-            reply: `${fast.summary} Untouched scenes remain locked. Reply with a quick M+ or M- below if you want me to remember this preference for ${active.product.name}.`,
+            reply: `${fast.summary} Producer is updating the background cut while untouched scenes remain locked.`,
             patches: fast.patches,
             inferredPlan: plan,
+            audienceDiagnosis,
             memoryApplied: memoryMatches.map((m) => ({ polarity: m.polarity, lesson: m.lesson })),
             suggestedMemory: {
               polarity: 'M+' as const,
@@ -181,6 +197,7 @@ export function createDirectorChatRouter(): Router {
               reply: parsed.reply,
               patches: safePatches,
               inferredPlan: plan,
+              audienceDiagnosis,
               modelUsed: llmRes.modelUsed,
               memoryApplied: memoryMatches.map((m) => ({ polarity: m.polarity, lesson: m.lesson })),
               suggestedMemory: parsed.suggestedLesson
@@ -200,13 +217,14 @@ export function createDirectorChatRouter(): Router {
         action: plan.intentType === 'surgical_edit' ? 'patch_scenes' : 'compile_film',
         reply:
           plan.intentType === 'surgical_edit'
-            ? `Updated the targeted beats for ${active.product.name} while keeping every untouched scene locked.`
-            : `Ready to produce your ${plan.targetDurationSec}s ${plan.aspectRatio} cut for ${active.product.name} using ${plan.dominantRenderMode.replace('_', ' ')} (${plan.pacingLabel}).`,
+            ? `Updated the targeted beats for ${active.product.name} while Producer refreshes your preview in the background.`
+            : `Producer is building your ${plan.targetDurationSec}s ${plan.aspectRatio} cut for ${active.product.name} in the background. Here is our 5-persona audience diagnosis right away.`,
         patches:
           plan.intentType === 'surgical_edit' && scenes.length > 0
             ? [{ sceneIndex: 0, headline: message.slice(0, 48) }]
             : [],
         inferredPlan: plan,
+        audienceDiagnosis,
         memoryApplied: memoryMatches.map((m) => ({ polarity: m.polarity, lesson: m.lesson })),
         suggestedMemory: {
           polarity: 'M+' as const,

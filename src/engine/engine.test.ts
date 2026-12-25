@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildAudienceDiagnosis } from './audienceDiagnosis';
+import { describeMicPermissionError } from '../utils/mobileVoiceAudio';
 import {
   spring,
   quadraticBezierPoint,
@@ -1185,6 +1187,74 @@ test('.env.example hygiene & hardcoded provider defaults keep active/dormant env
   assert.equal(YANDEX_S3_REGION, 'ru-central1');
   assert.equal(VOYAGE_EMBEDDING_MODEL, 'voyage-3.5-lite');
 });
+
+test('5-persona audience diagnosis returns bounded hook score, drop-off second, 5 distinct personas, and 2 actionable fixes', () => {
+  const diag = buildAudienceDiagnosis({
+    prompt: 'Make a punchy 25s vertical reel about ending manual fee receipt chaos for school founders.',
+    scenes: NGURU_OS_PROJECT.scenes,
+    durationSec: 30,
+    aspectRatio: '9:16',
+    productName: 'Nguru OS',
+  });
+
+  assert.ok(diag.hookScorePct >= 48 && diag.hookScorePct <= 96, `Hook score out of bounds: ${diag.hookScorePct}`);
+  assert.ok(diag.dropOffSec > 0 && diag.dropOffSec <= 30, `Drop-off second out of bounds: ${diag.dropOffSec}`);
+  assert.equal(diag.personas.length, 5);
+  const names = new Set(diag.personas.map((p) => p.persona));
+  assert.equal(names.size, 5);
+  for (const p of diag.personas) {
+    assert.ok(p.verdict === 'holds' || p.verdict === 'watch');
+    assert.ok(p.reaction.trim().length >= 8);
+  }
+  assert.equal(diag.topFixes.length, 2);
+  for (const fix of diag.topFixes) {
+    assert.ok(fix.label.trim().length >= 4);
+    assert.ok(fix.actionPrompt.trim().length >= 8);
+  }
+});
+
+test('Mobile voice mic error mapper produces clear actionable messages for common browser permission states', () => {
+  const denied = describeMicPermissionError({ name: 'NotAllowedError' });
+  assert.ok(/permission|blocked|allow/i.test(denied));
+
+  const missing = describeMicPermissionError({ name: 'NotFoundError' });
+  assert.ok(/no working microphone|no microphone/i.test(missing));
+
+  const insecure = describeMicPermissionError({ name: 'SecurityError' });
+  assert.ok(/https/i.test(insecure));
+
+  const noSpeech = describeMicPermissionError('no-speech');
+  assert.ok(/hear|heard|voice|closer/i.test(noSpeech));
+});
+
+test('Vercel compatibility: vercel.json routes /api/* and SPA fallback, api/index.ts exports Express app, and zero VITE_* secrets exist', () => {
+  const vercelCfg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
+  ) as {
+    buildCommand?: string;
+    outputDirectory?: string;
+    rewrites?: Array<{ source: string; destination: string }>;
+  };
+  assert.equal(vercelCfg.buildCommand, 'npm run build');
+  assert.equal(vercelCfg.outputDirectory, 'dist');
+  assert.ok(Array.isArray(vercelCfg.rewrites));
+  assert.ok(
+    vercelCfg.rewrites!.some((r) => r.source === '/api/(.*)' && r.destination === '/api/index'),
+    'vercel.json must route /api/(.*) to /api/index'
+  );
+  assert.ok(
+    vercelCfg.rewrites!.some((r) => r.source === '/(.*)' && r.destination === '/index.html'),
+    'vercel.json must route /(.*) to /index.html'
+  );
+
+  const apiEntry = fs.readFileSync(path.resolve(process.cwd(), 'api/index.ts'), 'utf8');
+  assert.ok(apiEntry.includes('export default app'));
+
+  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.ok(serverSrc.includes('export default app'));
+  assert.ok(serverSrc.includes('process.env.VERCEL'));
+});
+
 
 
 

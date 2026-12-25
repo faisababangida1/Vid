@@ -165,16 +165,19 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
       aria-modal="true"
       aria-labelledby="brand-vault-title"
       data-testid="brand-vault-modal"
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-4xl max-h-[88vh] bg-[#0D111A] border border-[#1E2636] rounded-xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[88vh] bg-[#182023] border border-[#BFC9C1]/14 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-[#BFC9C1]">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#1A2232] flex items-center justify-between gap-4">
+        <div className="px-5 py-4 border-b border-[#BFC9C1]/10 bg-[#111618] flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <h2 id="brand-vault-title" className="text-base font-semibold text-slate-100">
+            <h2 id="brand-vault-title" className="font-display text-base font-semibold text-[#E6EDE8]">
               Multi-Brand Vault
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#6E7E7B] mt-0.5">
               Strict Company → Sub-Brand → Product isolation · {storageInfo.dbProvider === 'yandex_postgres' ? 'Yandex PostgreSQL' : 'Local Vault'} · {storageInfo.objectStorage === 's3_yandex' ? 'Yandex S3' : 'Local Assets'}
             </p>
           </div>
@@ -183,7 +186,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
               type="button"
               data-testid="vault-new-product-toggle"
               onClick={() => setShowCreateForm((v) => !v)}
-              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg btn-ember text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               New Brand / Product
@@ -192,7 +195,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
               type="button"
               aria-label="Close Brand Vault"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#171E2C] cursor-pointer"
+              className="p-1.5 rounded-lg text-[#6E7E7B] hover:text-[#E6EDE8] hover:bg-[#1E282C] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -204,75 +207,75 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
             <form
               onSubmit={handleCreateIsolatedProduct}
               data-testid="vault-create-form"
-              className="p-4 rounded-xl bg-[#111724] border border-[#222C40] space-y-3"
+              className="p-4 rounded-xl bg-[#111618] border border-[#BFC9C1]/12 space-y-3"
             >
-              <div className="text-xs font-semibold text-slate-200">
+              <div className="text-xs font-semibold text-[#E6EDE8]">
                 Add Isolated Company › Sub-Brand › Product
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Company</span>
+                  <span className="text-[11px] text-[#6E7E7B]">Company</span>
                   <input
                     type="text"
                     value={newCompanyName}
                     onChange={(e) => setNewCompanyName(e.target.value)}
                     placeholder="e.g. Horizon Health Ltd"
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Sub-Brand</span>
+                  <span className="text-[11px] text-[#6E7E7B]">Sub-Brand</span>
                   <input
                     type="text"
                     value={newSubBrandName}
                     onChange={(e) => setNewSubBrandName(e.target.value)}
                     placeholder="e.g. Horizon Clinics"
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Product Name *</span>
+                  <span className="text-[11px] text-[#6E7E7B]">Product Name *</span>
                   <input
                     type="text"
                     required
                     value={newProductName}
                     onChange={(e) => setNewProductName(e.target.value)}
                     placeholder="e.g. CareFlow Desk"
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                 </label>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Public Domain</span>
+                  <span className="text-[11px] text-[#6E7E7B]">Public Domain</span>
                   <input
                     type="text"
                     value={newDomain}
                     onChange={(e) => setNewDomain(e.target.value)}
                     placeholder="careflow.example"
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">One-Line Tagline</span>
+                  <span className="text-[11px] text-[#6E7E7B]">One-Line Tagline</span>
                   <input
                     type="text"
                     value={newTagline}
                     onChange={(e) => setNewTagline(e.target.value)}
                     placeholder="Patient triage & WhatsApp follow-ups."
-                    className="w-full px-3 py-2 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-2 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-400">Brand Primary Color</span>
+                  <span className="text-[11px] text-[#6E7E7B]">Brand Primary Color</span>
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
                       value={newPrimaryHex}
                       onChange={(e) => setNewPrimaryHex(e.target.value)}
-                      className="h-9 w-10 rounded bg-transparent border border-[#232D42] cursor-pointer"
+                      className="h-9 w-10 rounded bg-transparent border border-[#BFC9C1]/14 cursor-pointer"
                     />
-                    <span className="font-mono text-xs text-slate-300 tabular-nums">
+                    <span className="font-mono text-xs text-[#BFC9C1] tabular-nums">
                       {newPrimaryHex.toUpperCase()}
                     </span>
                   </div>
@@ -282,14 +285,14 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowCreateForm(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs text-[#6E7E7B] hover:text-[#E6EDE8] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving || !newProductName.trim()}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                  className="px-4 py-1.5 rounded-lg btn-ember disabled:opacity-40 text-xs font-semibold cursor-pointer"
                 >
                   Save Isolated Product
                 </button>
@@ -300,7 +303,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
           {/* Hierarchy Tree List */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2.5">
-              <div className="text-xs font-medium text-slate-300">
+              <div className="text-xs font-medium text-[#E6EDE8]">
                 Select Active Product Context ({vault.products.length})
               </div>
               <div className="space-y-2">
@@ -317,30 +320,30 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
                       onClick={() => onSelectProduct(prod.id)}
                       className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
                         isActive
-                          ? 'bg-[#131B2C] border-blue-500/70'
-                          : 'bg-[#101520] border-[#1D2536] hover:border-[#2C374F]'
+                          ? 'bg-[#111618] border-[#F4835B]/70'
+                          : 'bg-[#111618]/70 border-[#BFC9C1]/10 hover:border-[#BFC9C1]/25'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className="w-2.5 h-2.5 rounded-sm shrink-0"
-                            style={{ backgroundColor: sb?.primaryHex || '#10B981' }}
+                            style={{ backgroundColor: sb?.primaryHex || '#F4835B' }}
                           />
-                          <span className="text-sm font-semibold text-slate-100 truncate">
+                          <span className="text-sm font-semibold text-[#E6EDE8] truncate">
                             {prod.name}
                           </span>
                         </div>
-                        {isActive && <Check className="w-4 h-4 text-blue-400 shrink-0" />}
+                        {isActive && <Check className="w-4 h-4 text-[#FF9E6D] shrink-0" />}
                       </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 truncate">
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#6E7E7B] truncate">
                         <Building2 className="w-3 h-3 shrink-0" />
                         <span className="truncate">{co?.name}</span>
                         <span aria-hidden="true">/</span>
                         <Layers className="w-3 h-3 shrink-0" />
                         <span className="truncate">{sb?.name}</span>
                       </div>
-                      <div className="mt-1.5 text-[11px] text-slate-500 font-mono tabular-nums">
+                      <div className="mt-1.5 text-[11px] text-[#6E7E7B] font-mono tabular-nums">
                         {prod.domain} · {prod.styleBible.lensFovDeg}° lens · {memCount} taste rules
                       </div>
                     </button>
@@ -350,16 +353,16 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
             </div>
 
             {/* Active Product Isolated Context & M+/M- Memory */}
-            <div className="space-y-4 p-4 rounded-xl bg-[#101520] border border-[#1D2536]">
+            <div className="space-y-4 p-4 rounded-xl bg-[#111618] border border-[#BFC9C1]/10">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                    <Package className="w-3.5 h-3.5 text-blue-400" />
+                  <div className="flex items-center gap-1.5 text-xs text-[#6E7E7B]">
+                    <Package className="w-3.5 h-3.5 text-[#FF9E6D]" />
                     <span>{activeCompany.name}</span>
                     <span aria-hidden="true">/</span>
                     <span>{activeSubBrand.name}</span>
                   </div>
-                  <h3 className="text-sm font-semibold text-slate-100 mt-1">
+                  <h3 className="text-sm font-semibold text-[#E6EDE8] mt-1">
                     {activeProduct.name} — Isolated Context
                   </h3>
                 </div>
@@ -369,25 +372,25 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs border-t border-b border-[#1A2232] py-3">
+              <div className="grid grid-cols-2 gap-3 text-xs border-t border-b border-[#BFC9C1]/10 py-3">
                 <div>
-                  <div className="text-[11px] text-slate-500">Palette</div>
-                  <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-slate-300">
+                  <div className="text-[11px] text-[#6E7E7B]">Palette</div>
+                  <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-[#BFC9C1]">
                     <span
-                      className="w-3 h-3 rounded-sm border border-white/15"
+                      className="w-3 h-3 rounded-sm border border-[#BFC9C1]/20"
                       style={{ backgroundColor: activeSubBrand.primaryHex }}
                     />
                     {activeSubBrand.primaryHex}
                     <span
-                      className="w-3 h-3 rounded-sm border border-white/15 ml-1"
+                      className="w-3 h-3 rounded-sm border border-[#BFC9C1]/20 ml-1"
                       style={{ backgroundColor: activeSubBrand.accentHex }}
                     />
                     {activeSubBrand.accentHex}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-slate-500">StyleBible Optics</div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-300 tabular-nums">
+                  <div className="text-[11px] text-[#6E7E7B]">StyleBible Optics</div>
+                  <div className="mt-1 font-mono text-[11px] text-[#BFC9C1] tabular-nums">
                     {activeProduct.styleBible.lensFovDeg}° · {activeProduct.styleBible.shutterAngleDeg}° · {activeProduct.styleBible.silenceDropMs}ms
                   </div>
                 </div>
@@ -396,27 +399,27 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
               {/* Isolated M+/M- Vector Taste Memory */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-slate-200">
+                  <span className="font-medium text-[#E6EDE8]">
                     Product Taste Memory ({activeMemory.length})
                   </span>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-[11px] text-[#6E7E7B]">
                     {storageInfo.vectorProvider === 'voyage_ai' ? 'Voyage AI Vector' : 'Cosine Vector'}
                   </span>
                 </div>
                 <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
                   {activeMemory.length === 0 ? (
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-[#6E7E7B]">
                       No product-specific M+/M− lessons yet. Approve or reject edits in chat to train this product&apos;s taste memory.
                     </p>
                   ) : (
                     activeMemory.map((m) => (
                       <div
                         key={m.id}
-                        className="text-xs text-slate-300 py-1.5 border-b border-[#192131] last:border-0 flex items-start gap-2"
+                        className="text-xs text-[#BFC9C1] py-1.5 border-b border-[#BFC9C1]/8 last:border-0 flex items-start gap-2"
                       >
                         <span
                           className={`font-mono font-semibold shrink-0 ${
-                            m.polarity === 'M+' ? 'text-emerald-400' : 'text-amber-400'
+                            m.polarity === 'M+' ? 'text-[#FF9E6D]' : 'text-[#6E7E7B]'
                           }`}
                         >
                           {m.polarity}
@@ -432,7 +435,7 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
                     aria-label="Lesson polarity"
                     value={newRulePolarity}
                     onChange={(e) => setNewRulePolarity(e.target.value as 'M+' | 'M-')}
-                    className="px-2 py-1.5 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs font-mono text-slate-200"
+                    className="px-2 py-1.5 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs font-mono text-[#E6EDE8]"
                   >
                     <option value="M+">M+</option>
                     <option value="M-">M-</option>
@@ -442,12 +445,12 @@ export const BrandVaultModal: React.FC<BrandVaultModalProps> = ({
                     value={newRuleText}
                     onChange={(e) => setNewRuleText(e.target.value)}
                     placeholder={`Add permanent lesson for ${activeProduct.name}...`}
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#0A0E16] border border-[#232D42] text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-[#182023] border border-[#BFC9C1]/14 text-xs text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none focus:border-[#F4835B]"
                   />
                   <button
                     type="submit"
                     disabled={saving || !newRuleText.trim()}
-                    className="px-3 py-1.5 rounded-lg bg-[#1A2334] hover:bg-[#233047] disabled:opacity-40 text-xs text-slate-100 font-medium cursor-pointer whitespace-nowrap"
+                    className="px-3 py-1.5 rounded-lg bg-[#1E282C] hover:bg-[#273439] border border-[#BFC9C1]/14 disabled:opacity-40 text-xs text-[#E6EDE8] font-medium cursor-pointer whitespace-nowrap"
                   >
                     Save
                   </button>

@@ -4,7 +4,51 @@ import {
   synthesizeReplyWithTelnyx,
   transcribeMicWithTelnyx,
 } from '../adapters/telnyxVoiceAdapter';
+import { audioAi } from '../clients';
+import { saveMediaAsset } from '../mediaStore';
 import { createIpRateLimiter } from '../security';
+
+async function synthesizeReplyWithGeminiTts(text: string): Promise<{
+  ok: boolean;
+  provider: 'gemini_tts' | 'web_speech_fallback';
+  audioUrl?: string;
+}> {
+  if (!process.env.GEMINI_API_KEY?.trim()) {
+    return { ok: false, provider: 'web_speech_fallback' };
+  }
+  try {
+    const cleanText = text.replace(/\s+/g, ' ').trim().slice(0, 340);
+    const ttsInteraction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: cleanText,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: 'Warm, calm, concise personal Creative Director voice, clear conversational pacing',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [{ language: 'en-US', voice: 'Kore' }],
+      },
+    });
+    if (ttsInteraction?.output_audio?.data) {
+      const wavBuf = Buffer.from(ttsInteraction.output_audio.data, 'base64');
+      if (wavBuf.byteLength > 44) {
+        const audioUrl = saveMediaAsset(wavBuf, 'audio/wav', 'wav');
+        return { ok: true, provider: 'gemini_tts', audioUrl };
+      }
+    }
+  } catch {
+    // Fall through cleanly to browser Web Speech API
+  }
+  return { ok: false, provider: 'web_speech_fallback' };
+}
 
 export function createVoiceRouter(): Router {
   const router = Router();
@@ -18,6 +62,7 @@ export function createVoiceRouter(): Router {
     res.json({
       ok: true,
       telnyxConfigured: isTelnyxConfigured(),
+      geminiTtsConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       fallback: 'web_speech_api',
     });
   });
@@ -44,15 +89,35 @@ export function createVoiceRouter(): Router {
     }
   });
 
+  // Chain: Telnyx TTS -> Gemini 3.8 Flash-Lite TTS -> Browser Web Speech API
   router.post('/api/voice/tts', voiceLimiter, async (req: Request, res: Response) => {
     try {
       const { text } = (req.body || {}) as { text?: string };
-      if (!text || typeof text !== 'string') {
+      if (!text || typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'Text is required.' });
         return;
       }
-      const result = await synthesizeReplyWithTelnyx(text);
-      res.json(result);
+
+      // 1. Primary: Telnyx TTS
+      const telnyxResult = await synthesizeReplyWithTelnyx(text);
+      if (telnyxResult.ok && telnyxResult.audioUrl) {
+        res.json(telnyxResult);
+        return;
+      }
+
+      // 2. Secondary: Gemini TTS (lightweight /api/media/:id WAV)
+      const geminiResult = await synthesizeReplyWithGeminiTts(text);
+      if (geminiResult.ok && geminiResult.audioUrl) {
+        res.json(geminiResult);
+        return;
+      }
+
+      // 3. Final fallback: Browser Web Speech API
+      res.json({
+        ok: false,
+        provider: 'web_speech_fallback',
+        fallbackToWebSpeech: true,
+      });
     } catch (err) {
       res.status(500).json({
         ok: false,

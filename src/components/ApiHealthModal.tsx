@@ -60,26 +60,26 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
       role="dialog"
       aria-modal="true"
       aria-labelledby="api-health-modal-title"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg rounded-2xl bg-[#0F131B] border border-[#242D3F] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg rounded-2xl bg-[#182023] border border-[#BFC9C1]/14 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-[#BFC9C1]">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#1E2533] flex items-center justify-between gap-3">
+        <div className="px-5 py-4 border-b border-[#BFC9C1]/10 bg-[#111618] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600/15 border border-blue-500/35 flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4 text-blue-400" />
+            <div className="w-8 h-8 rounded-lg bg-[#182023] border border-[#F4835B]/35 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-[#FF9E6D]" />
             </div>
             <div className="min-w-0">
               <h2
                 id="api-health-modal-title"
-                className="text-sm font-semibold text-white truncate"
+                className="font-display text-sm font-semibold text-[#E6EDE8] truncate"
               >
                 Live Google Model Readiness
               </h2>
-              <p className="text-[11px] text-slate-400 truncate">
+              <p className="text-[11px] text-[#6E7E7B] truncate">
                 Probes /v1beta/interactions directly on server
               </p>
             </div>
@@ -88,7 +88,7 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
             type="button"
             aria-label="Close API readiness modal"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#19202F] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#6E7E7B] hover:text-[#E6EDE8] hover:bg-[#1E282C] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -98,12 +98,12 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
         <div className="p-5 space-y-3.5 overflow-y-auto">
           {isLoading && (
             <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
+              <Loader2 className="w-6 h-6 animate-spin text-[#FF9E6D]" />
               <div className="space-y-1">
-                <p className="text-xs font-medium text-slate-200">
-                  Testing Omni 1.2 Flash, Lyria 3.5 & Nano Banana 3...
+                <p className="text-xs font-medium text-[#E6EDE8]">
+                  Testing Omni 1.2 Flash, Lyria 3.5 &amp; Nano Banana 3...
                 </p>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-[#6E7E7B]">
                   Checking real HTTP responses from Google /v1beta/interactions
                 </p>
               </div>
@@ -111,24 +111,24 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
           )}
 
           {!isLoading && requestError && (
-            <div className="p-3.5 rounded-xl bg-red-950/35 border border-red-500/35 flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-xl bg-[#2A1916] border border-[#F4835B]/45 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[#F4835B] shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="text-xs font-semibold text-red-200">Probe Request Failed</p>
-                <p className="text-[11px] text-red-300 leading-relaxed">{requestError}</p>
+                <p className="text-xs font-semibold text-[#FFF1DC]">Probe Request Failed</p>
+                <p className="text-[11px] text-[#BFC9C1] leading-relaxed">{requestError}</p>
               </div>
             </div>
           )}
 
           {!isLoading && report && (
             <>
-              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#090C12] border border-[#1E2636] text-[11px]">
-                <span className="text-slate-300 font-medium">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#111618] border border-[#BFC9C1]/10 text-[11px]">
+                <span className="text-[#E6EDE8] font-medium">
                   {report.hasApiKey
                     ? `${readyCount}/${totalCount} media pipelines reachable`
                     : 'Server AI credentials are not configured'}
                 </span>
-                <span className="text-slate-500 font-mono tabular-nums">
+                <span className="text-[#6E7E7B] font-mono tabular-nums">
                   {new Date(report.checkedAt).toLocaleTimeString()}
                 </span>
               </div>
@@ -140,10 +140,10 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
                     <div
                       key={item.id}
                       data-testid={`api-model-card-${item.id}`}
-                      className={`p-3.5 rounded-xl border space-y-2 ${
+                      className={`p-3.5 rounded-xl border space-y-2 bg-[#111618] ${
                         effectivelyLive
-                          ? 'bg-emerald-950/15 border-emerald-500/30'
-                          : 'bg-red-950/20 border-red-500/30'
+                          ? 'border-emerald-500/30'
+                          : 'border-[#F4835B]/40'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -151,30 +151,30 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
                           {effectivelyLive ? (
                             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                           ) : (
-                            <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                            <XCircle className="w-4 h-4 text-[#F4835B] shrink-0" />
                           )}
                           <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-100 truncate">
+                            <p className="text-xs font-semibold text-[#E6EDE8] truncate">
                               {item.label}
                             </p>
-                            <p className="text-[10px] font-mono text-slate-400 truncate">
+                            <p className="text-[10px] font-mono text-[#6E7E7B] truncate">
                               {item.id}
                             </p>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="px-1.5 py-0.5 rounded bg-[#090C12] border border-[#232C3D] text-[10px] font-mono tabular-nums text-slate-300">
+                          <span className="px-1.5 py-0.5 rounded bg-[#182023] border border-[#BFC9C1]/12 text-[10px] font-mono tabular-nums text-[#BFC9C1]">
                             HTTP {item.httpStatus || 'ERR'}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded bg-[#090C12] border border-[#232C3D] text-[10px] font-mono tabular-nums text-slate-400">
+                          <span className="px-1.5 py-0.5 rounded bg-[#182023] border border-[#BFC9C1]/12 text-[10px] font-mono tabular-nums text-[#6E7E7B]">
                             {item.latencyMs}ms
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                               effectivelyLive
-                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
-                                : 'bg-red-500/20 text-red-300 border border-red-500/35'
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                                : 'bg-[#F4835B]/15 text-[#FF9E6D] border border-[#F4835B]/35'
                             }`}
                           >
                             {item.ready ? 'LIVE' : item.fallbackReady ? 'FALLBACK LIVE' : 'BLOCKED'}
@@ -184,18 +184,18 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
 
                       <p
                         className={`text-[11px] leading-snug break-words ${
-                          effectivelyLive ? 'text-slate-300' : 'text-red-200'
+                          effectivelyLive ? 'text-[#BFC9C1]' : 'text-[#FFF1DC]'
                         }`}
                       >
                         {item.message}
                       </p>
 
                       {item.fallbackModel && (
-                        <p className="text-[10px] font-mono text-slate-400">
+                        <p className="text-[10px] font-mono text-[#6E7E7B]">
                           Fallback: {item.fallbackModel} ·{' '}
                           <span
                             className={
-                              item.fallbackReady ? 'text-emerald-400' : 'text-amber-400'
+                              item.fallbackReady ? 'text-emerald-400' : 'text-[#FF9E6D]'
                             }
                           >
                             {item.fallbackReady ? 'READY' : 'UNAVAILABLE'}
@@ -211,20 +211,20 @@ export const ApiHealthModal: React.FC<ApiHealthModalProps> = ({ isOpen, onClose 
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-[#1E2533] bg-[#0B0F17] flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 border-t border-[#BFC9C1]/10 bg-[#111618] flex items-center justify-between gap-2">
           <button
             type="button"
             disabled={isLoading}
             onClick={() => void runProbe()}
-            className="px-3 py-1.5 rounded-lg bg-[#171E2C] hover:bg-[#1F293C] disabled:opacity-50 border border-[#283347] text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-[#182023] hover:bg-[#1E282C] disabled:opacity-50 border border-[#BFC9C1]/15 text-xs font-medium text-[#E6EDE8] flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#FF9E6D] ${isLoading ? 'animate-spin' : ''}`} />
             <span>Re-Test Models</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg btn-ember text-xs font-semibold cursor-pointer"
           >
             Close
           </button>
