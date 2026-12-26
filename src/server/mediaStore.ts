@@ -4,8 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const RENDER_BASE_DIR = path.resolve(os.tmpdir(), 'pulsecut-studio-renders');
-export const MEDIA_STORE_DIR = path.resolve(os.tmpdir(), 'pulsecut-media-store');
+export const RENDER_BASE_DIR = process.env.VERCEL
+  ? '/tmp/pulsecut/renders'
+  : path.resolve(os.tmpdir(), 'pulsecut-studio-renders');
+export const MEDIA_STORE_DIR = process.env.VERCEL
+  ? '/tmp/pulsecut/media'
+  : path.resolve(os.tmpdir(), 'pulsecut-media-store');
 export const UUID_V4_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

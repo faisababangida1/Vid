@@ -727,6 +727,8 @@ export interface ApiHealthReport {
 
 export interface ServerCapabilities {
   hasFfmpeg: boolean;
+  hasE2bCloudFfmpeg?: boolean;
+  hasLocalFfmpeg?: boolean;
 }
 
 export interface TrailerProject {

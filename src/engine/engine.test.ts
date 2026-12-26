@@ -72,7 +72,7 @@ import {
   resolveVisualCasting,
 } from './workspaceStore';
 import { stripForbiddenCanvasLabel } from './uiTexturePainter';
-import { buildH264ProbeLadder } from './videoExporter';
+import { buildH264ProbeLadder, resolveExportDimensions } from './videoExporter';
 import {
   CAMERA_VERBS,
   DEFAULT_STYLE_BIBLE,
@@ -107,6 +107,7 @@ import {
 import {
   VOYAGE_EMBEDDING_MODEL,
   normalizeVaultHierarchy,
+  normalizeYandexPostgresUrl,
   queryIsolatedTasteMemory,
   vaultSelectionToCompanyWorkspace,
 } from '../server/adapters/vaultStoreAdapter';
@@ -114,6 +115,7 @@ import {
   YANDEX_S3_ENDPOINT,
   YANDEX_S3_REGION,
   buildS3SigV4Headers,
+  sanitizeS3BucketName,
 } from '../server/adapters/storageAdapter';
 import { extractReferenceVideoInE2b } from '../server/adapters/e2bAdapter';
 import {
@@ -1236,16 +1238,18 @@ test('Mobile voice mic error mapper produces clear actionable messages for commo
   assert.ok(/hear|heard|voice|closer/i.test(noSpeech));
 });
 
-test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts BEFORE SPA fallback and api/index.ts exports Express handler', () => {
+test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts with maxDuration 60 and dynamic try/catch handler', () => {
   const vercelCfg = JSON.parse(
     fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
   ) as {
     buildCommand?: string;
     outputDirectory?: string;
+    functions?: Record<string, { maxDuration?: number }>;
     rewrites?: Array<{ source: string; destination: string }>;
   };
   assert.equal(vercelCfg.buildCommand, 'npm run build');
   assert.equal(vercelCfg.outputDirectory, 'dist');
+  assert.equal(vercelCfg.functions?.['api/index.ts']?.maxDuration, 60);
   assert.ok(Array.isArray(vercelCfg.rewrites));
   const apiRewriteIdx = vercelCfg.rewrites!.findIndex(
     (r) => r.source === '/api/(.*)' && r.destination === '/api/index.ts'
@@ -1261,12 +1265,15 @@ test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts BEFORE
   );
 
   const apiEntry = fs.readFileSync(path.resolve(process.cwd(), 'api/index.ts'), 'utf8');
-  assert.ok(apiEntry.includes("from '../server'"));
-  assert.ok(apiEntry.includes('export default function handler'));
+  assert.ok(apiEntry.includes('export default async function handler'));
+  assert.ok(apiEntry.includes("await import('../server')"));
+  assert.ok(apiEntry.includes('try {'));
+  assert.ok(apiEntry.includes('catch'));
 
   const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
   assert.ok(serverSrc.includes('export default app'));
-  assert.ok(serverSrc.includes('process.env.VERCEL'));
+  assert.ok(serverSrc.includes('!process.env.VERCEL && !isProd'));
+  assert.ok(serverSrc.includes('if (!process.env.VERCEL'));
 });
 
 test('Brand Vault IndexedDB persistence overrides serverless cold-start defaults while honoring newer Yandex PostgreSQL state', () => {
@@ -1316,7 +1323,41 @@ test('Brand Vault IndexedDB persistence overrides serverless cold-start defaults
   assert.equal(cloudResolution.chosenVault?.products[0].name, 'Yandex Cloud Brand');
 });
 
+test('Yandex Postgres URL normalization, S3 bucket trimming, chat intent guard, and mobile 540p 24fps preset', () => {
+  const normalized = normalizeYandexPostgresUrl(
+    'postgresql://user:pass@rc1a-host.mdb.yandexcloud.net:6432/pulsecut?sslmode=verify-full&sslrootcert=/tmp/ca.pem&target_session_attrs=read-write'
+  );
+  assert.equal(normalized.connectionString.includes('sslmode='), false);
+  assert.equal(normalized.connectionString.includes('sslrootcert='), false);
+  assert.equal(normalized.connectionString.includes('target_session_attrs=read-write'), true);
+  assert.equal(normalized.disableSsl, false);
 
+  const disabled = normalizeYandexPostgresUrl('postgresql://user:pass@localhost:5432/db?sslmode=disable');
+  assert.equal(disabled.connectionString.includes('sslmode='), false);
+  assert.equal(disabled.disableSsl, true);
 
+  assert.equal(sanitizeS3BucketName('  /my-yandex-bucket/  '), 'my-yandex-bucket');
 
+  const defaults = {
+    durationSec: 30 as TargetDurationSec,
+    aspectRatio: '9:16' as const,
+    contentMode: 'organic_value_story' as const,
+    visualDirection: 'luxury_editorial' as const,
+  };
+  assert.equal(inferDirectorIntent('hi', defaults).intentType, 'chat');
+  assert.equal(inferDirectorIntent('hello there', defaults).intentType, 'chat');
+  assert.equal(inferDirectorIntent('what can you do?', defaults).intentType, 'chat');
+  assert.equal(
+    inferDirectorIntent('make a 25s vertical launch reel for Nguru OS', defaults).intentType,
+    'create_film'
+  );
+  assert.equal(
+    inferDirectorIntent('make scene 2 faster', defaults).intentType,
+    'surgical_edit'
+  );
 
+  const mobileDims = resolveExportDimensions('9:16', 'fast_540p');
+  assert.equal(mobileDims.width, 540);
+  assert.equal(mobileDims.height, 960);
+  assert.equal(mobileDims.fps, 24);
+});

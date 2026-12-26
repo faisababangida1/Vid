@@ -71,28 +71,43 @@ export async function discoverNicheTrendsWithNimble(params: {
 
   if (apiKey) {
     try {
-      const resp = await fetch('https://api.webit.live/api/v1/realtime/serp', {
+      const resp = await fetch('https://api.nimbleway.com/v2/web-router/route', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${apiKey}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          search_engine: 'google_search',
           query,
-          num_results: 6,
-          parse: true,
+          optimized_for: 'speed',
         }),
+        signal: AbortSignal.timeout(8_000),
       });
       if (resp.ok) {
         const data = (await resp.json()) as {
+          results?: Array<{ title?: string; url?: string; snippet?: string; description?: string }>;
+          result?: {
+            results?: Array<{ title?: string; url?: string; snippet?: string; description?: string }>;
+            data?: {
+              results?: Array<{ title?: string; url?: string; snippet?: string; description?: string }>;
+            };
+          };
+          data?: {
+            results?: Array<{ title?: string; url?: string; snippet?: string; description?: string }>;
+          };
           parsing?: {
             entities?: {
               OrganicResult?: Array<{ title?: string; url?: string; snippet?: string }>;
             };
           };
         };
-        const results = data.parsing?.entities?.OrganicResult || [];
+        const results =
+          data.results ||
+          data.result?.results ||
+          data.result?.data?.results ||
+          data.data?.results ||
+          data.parsing?.entities?.OrganicResult ||
+          [];
         if (results.length > 0) {
           const mapped: TrendItem[] = results.slice(0, 4).map((r, i) => {
             const url = String(r.url || 'https://www.tiktok.com/');
@@ -105,7 +120,9 @@ export async function discoverNicheTrendsWithNimble(params: {
               id: `nimble-${i + 1}`,
               platform,
               title: String(r.title || `Trending ${params.niche} Format #${i + 1}`).slice(0, 120),
-              hookText: String(r.snippet || r.title || '').slice(0, 180),
+              hookText: String(
+                r.snippet || ('description' in r ? r.description : '') || r.title || ''
+              ).slice(0, 180),
               url,
               viewsLabel: 'Live Signal',
               engagementRate: 'High Velocity',

@@ -24,6 +24,8 @@ import {
   runFfmpegEncode,
   saveMediaAsset,
 } from '../mediaStore';
+import { isE2bConfigured, renderVideoInE2bSandbox } from '../adapters/e2bAdapter';
+import { getS3StorageConfig, storeVaultAssetObject } from '../adapters/storageAdapter';
 import { createIpRateLimiter } from '../security';
 
 interface AsyncOmniJobState {
@@ -205,9 +207,107 @@ export function createMediaRouter(): Router {
   });
 
   router.get('/api/capabilities', (_req: Request, res: Response) => {
+    const hasE2bCloudFfmpeg = isE2bConfigured();
+    const hasLocalFfmpeg = getFfmpegState().available;
     res.json({
-      hasFfmpeg: getFfmpegState().available,
+      hasFfmpeg: hasE2bCloudFfmpeg || hasLocalFfmpeg,
+      hasE2bCloudFfmpeg,
+      hasLocalFfmpeg,
     });
+  });
+
+  // Cloud FFmpeg (E2B) 720p MP4 Export Route — 0% mobile browser RAM load
+  router.post('/api/render-cloud', mediaGenRateLimit, async (req: Request, res: Response) => {
+    try {
+      if (!isE2bConfigured()) {
+        res.status(501).json({
+          ok: false,
+          error: 'E2B_API_KEY is not configured — switch to Browser WebCodecs fallback.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        width?: number;
+        height?: number;
+        fps?: number;
+        productName?: string;
+        domain?: string;
+        companyId?: string;
+        subBrandId?: string;
+        productId?: string;
+        audioWavBase64?: string;
+        returnUrl?: boolean;
+        scenes?: Array<{
+          headline?: string;
+          subtitle?: string;
+          durationSec?: number;
+          bgHex?: string;
+          accentHex?: string;
+          textHex?: string;
+        }>;
+      };
+
+      const renderResult = await renderVideoInE2bSandbox({
+        width: Number(body.width) || 720,
+        height: Number(body.height) || 1280,
+        fps: Number(body.fps) || 24,
+        productName: String(body.productName || 'PulseCut Studio'),
+        domain: String(body.domain || ''),
+        audioWavBase64: typeof body.audioWavBase64 === 'string' ? body.audioWavBase64 : undefined,
+        scenes: Array.isArray(body.scenes)
+          ? body.scenes.map((sc) => ({
+              headline: String(sc?.headline || ''),
+              subtitle: String(sc?.subtitle || ''),
+              durationSec: Number(sc?.durationSec) || 2.5,
+              bgHex: sc?.bgHex,
+              accentHex: sc?.accentHex,
+              textHex: sc?.textHex,
+            }))
+          : [],
+      });
+
+      // Optionally persist rendered MP4 to Yandex S3 when configured and caller requests URL
+      if (body.returnUrl && getS3StorageConfig().configured) {
+        const stored = await storeVaultAssetObject({
+          companyId: String(body.companyId || 'default'),
+          subBrandId: String(body.subBrandId || 'default'),
+          productId: String(body.productId || 'default'),
+          prefix: 'media',
+          buffer: renderResult.mp4Buffer,
+          mimeType: 'video/mp4',
+          ext: 'mp4',
+        });
+        if (stored.provider === 's3_yandex') {
+          res.json({
+            ok: true,
+            engine: 'e2b_ffmpeg',
+            sandboxId: renderResult.sandboxId,
+            downloadUrl: stored.url,
+            provider: stored.provider,
+            width: renderResult.width,
+            height: renderResult.height,
+            fps: renderResult.fps,
+            durationSec: renderResult.durationSec,
+            elapsedMs: renderResult.elapsedMs,
+            byteLength: renderResult.mp4Buffer.byteLength,
+          });
+          return;
+        }
+      }
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Length', String(renderResult.mp4Buffer.byteLength));
+      res.setHeader('X-Render-Engine', 'e2b_ffmpeg');
+      res.setHeader('X-Render-Elapsed-Ms', String(renderResult.elapsedMs));
+      res.send(renderResult.mp4Buffer);
+    } catch (err: unknown) {
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error ? err.message : 'E2B Cloud FFmpeg export failed unexpectedly.',
+      });
+    }
   });
 
   router.get('/api/jobs/:jobId', (req: Request, res: Response) => {

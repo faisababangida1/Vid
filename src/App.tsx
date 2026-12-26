@@ -440,7 +440,9 @@ export default function App() {
                 productName: studio.project.brand.productName,
                 engineLabel:
                   studio.exportRenderEngine === 'server_ffmpeg' && studio.capabilities.hasFfmpeg
-                    ? 'Server / E2B FFmpeg'
+                    ? studio.capabilities.hasE2bCloudFfmpeg
+                      ? 'Cloud FFmpeg (E2B)'
+                      : 'Server FFmpeg'
                     : 'Browser WebCodecs',
               }
             : null
@@ -623,6 +625,7 @@ export default function App() {
         qualityPreset={studio.exportQualityPreset}
         renderEngine={studio.exportRenderEngine}
         hasFfmpegServer={studio.capabilities.hasFfmpeg}
+        hasE2bCloudFfmpeg={Boolean(studio.capabilities.hasE2bCloudFfmpeg)}
         hasHardwareEncoder={studio.hasHardwareEncoder}
         onSelectQualityPreset={studio.setExportQualityPreset}
         onSelectRenderEngine={studio.setExportRenderEngine}

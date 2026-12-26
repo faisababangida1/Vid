@@ -45,14 +45,29 @@ async function extractUpstreamError(resp: globalThis.Response): Promise<string> 
       const parsed = JSON.parse(raw) as {
         error?: { message?: string } | string;
         message?: string;
-        detail?: string;
-        errors?: Array<{ detail?: string; title?: string }>;
+        detail?: string | Array<{ msg?: string; message?: string; loc?: Array<string | number> }> | Record<string, unknown>;
+        errors?: Array<{ detail?: string; title?: string; message?: string }>;
       };
+      const detailText =
+        typeof parsed.detail === 'string'
+          ? parsed.detail
+          : Array.isArray(parsed.detail)
+            ? parsed.detail
+                .map((d) => {
+                  const loc = Array.isArray(d.loc) ? d.loc.join('.') : '';
+                  const m = d.msg || d.message || JSON.stringify(d);
+                  return loc ? `${loc}: ${m}` : m;
+                })
+                .join('; ')
+            : parsed.detail && typeof parsed.detail === 'object'
+              ? JSON.stringify(parsed.detail)
+              : '';
       const candidate =
         (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) ||
         parsed.message ||
-        parsed.detail ||
+        detailText ||
         parsed.errors?.[0]?.detail ||
+        parsed.errors?.[0]?.message ||
         parsed.errors?.[0]?.title ||
         '';
       if (candidate) return sanitizeErrorDetail(candidate, '');
@@ -272,19 +287,27 @@ async function pingNimble(): Promise<ConnectionProbeResult> {
   }
   const started = Date.now();
   try {
-    const resp = await fetch('https://api.webit.live/api/v1/realtime/serp', {
-      method: 'POST',
+    let resp = await fetch('https://api.nimbleway.com/v2/usage', {
+      method: 'GET',
       headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Basic ${key}`,
+        Authorization: `Bearer ${key}`,
       },
-      body: JSON.stringify({
-        search_engine: 'google_search',
-        query: 'short form video hooks',
-        num_results: 1,
-      }),
       signal: AbortSignal.timeout(5_000),
     });
+    if (resp.status === 404 || resp.status === 405) {
+      resp = await fetch('https://api.nimbleway.com/v2/web-router/route', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          query: 'short form video hooks',
+          optimized_for: 'speed',
+        }),
+        signal: AbortSignal.timeout(6_000),
+      });
+    }
     const latencyMs = Date.now() - started;
     if (resp.ok) {
       return {
@@ -292,7 +315,7 @@ async function pingNimble(): Promise<ConnectionProbeResult> {
         label: 'Nimble Trend Radar',
         status: 'ok',
         latencyMs,
-        detail: 'Nimble live SERP endpoint authenticated.',
+        detail: 'Nimble API (api.nimbleway.com) authenticated via Bearer token.',
       };
     }
     const reason = await extractUpstreamError(resp);
@@ -311,7 +334,7 @@ async function pingNimble(): Promise<ConnectionProbeResult> {
       label: 'Nimble Trend Radar',
       status: 'error',
       latencyMs: Date.now() - started,
-      detail: sanitizeErrorDetail(err, 'Failed to reach Nimble API.'),
+      detail: sanitizeErrorDetail(err, 'Failed to reach api.nimbleway.com.'),
     };
   }
 }

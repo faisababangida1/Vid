@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import cookieParser from 'cookie-parser';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,6 +152,15 @@ app.use(createVoiceRouter());
 app.use(createTtsRouter());
 app.use(createMediaRouter());
 
+// Global JSON error handler so unhandled route failures never return raw HTML or crash serverless invocations
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message =
+    err instanceof Error ? err.message : String(err || 'Internal server error.');
+  if (!res.headersSent) {
+    res.status(500).json({ ok: false, error: message });
+  }
+});
+
 async function startLocalServer() {
   await ensureServerInitialized();
 
@@ -159,7 +168,7 @@ async function startLocalServer() {
   const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production';
 
-  if (!isProd) {
+  if (!process.env.VERCEL && !isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -178,10 +187,12 @@ async function startLocalServer() {
     });
   }
 
-  const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`PulseCut Studio Hybrid Cinema server listening on http://0.0.0.0:${port}`);
-  });
+  if (!process.env.VERCEL) {
+    const port = Number(process.env.PORT) || 3000;
+    app.listen(port, '0.0.0.0', () => {
+      console.log(`PulseCut Studio Hybrid Cinema server listening on http://0.0.0.0:${port}`);
+    });
+  }
 }
 
 if (!process.env.VERCEL && process.env.PULSECUT_NO_LISTEN !== '1') {

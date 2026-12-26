@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { BRAND_ASSETS_DIR } from '../dataStore';
 
 export const YANDEX_S3_ENDPOINT = 'https://storage.yandexcloud.net';
@@ -16,8 +21,12 @@ export interface S3StorageConfig {
   publicBaseUrl: string;
 }
 
+export function sanitizeS3BucketName(raw: string): string {
+  return raw.trim().replace(/^\/+|\/+$/g, '');
+}
+
 export function getS3StorageConfig(): S3StorageConfig {
-  const bucket = (process.env.YANDEX_S3_BUCKET || '').trim();
+  const bucket = sanitizeS3BucketName(process.env.YANDEX_S3_BUCKET || '');
   const accessKeyId = (process.env.YANDEX_S3_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.YANDEX_S3_SECRET_ACCESS_KEY || '').trim();
 
@@ -31,6 +40,29 @@ export function getS3StorageConfig(): S3StorageConfig {
     secretAccessKey,
     publicBaseUrl: bucket ? `${YANDEX_S3_ENDPOINT}/${bucket}` : '',
   };
+}
+
+let cachedS3Client: S3Client | null = null;
+let cachedS3Key = '';
+
+export function createYandexS3Client(cfg: S3StorageConfig): S3Client {
+  const cacheKey = `${cfg.endpoint}|${cfg.region}|${cfg.bucket}|${cfg.accessKeyId}`;
+  if (cachedS3Client && cachedS3Key === cacheKey) {
+    return cachedS3Client;
+  }
+  cachedS3Key = cacheKey;
+  cachedS3Client = new S3Client({
+    endpoint: YANDEX_S3_ENDPOINT,
+    region: YANDEX_S3_REGION,
+    forcePathStyle: true,
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    credentials: {
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+    },
+  });
+  return cachedS3Client;
 }
 
 function sha256Hex(input: string | Buffer): string {
@@ -127,38 +159,33 @@ export async function pingYandexS3(): Promise<{
     };
   }
   try {
-    const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}?list-type=2&max-keys=1`);
-    const headers = buildS3SigV4Headers({
-      method: 'GET',
-      url: targetUrl,
-      region: cfg.region,
-      accessKeyId: cfg.accessKeyId,
-      secretAccessKey: cfg.secretAccessKey,
-      contentType: 'application/octet-stream',
-      payload: Buffer.alloc(0),
-    });
-    const resp = await fetch(targetUrl.toString(), {
-      method: 'GET',
-      headers,
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (resp.ok) {
-      return {
-        ok: true,
-        latencyMs: Date.now() - started,
-        detail: `Yandex S3 bucket reachable (${cfg.region}).`,
-      };
-    }
+    const client = createYandexS3Client(cfg);
+    await client.send(
+      new ListObjectsV2Command({
+        Bucket: cfg.bucket,
+        MaxKeys: 1,
+      }),
+      { abortSignal: AbortSignal.timeout(5_000) }
+    );
     return {
-      ok: false,
+      ok: true,
       latencyMs: Date.now() - started,
-      detail: `Yandex S3 returned HTTP ${resp.status} — verify bucket name and static access key permissions.`,
+      detail: `Yandex S3 bucket "${cfg.bucket}" reachable (${cfg.region}).`,
     };
-  } catch (err) {
+  } catch (err: unknown) {
+    const e = err as {
+      Code?: string;
+      name?: string;
+      message?: string;
+      $metadata?: { httpStatusCode?: number };
+    };
+    const awsCode = e?.Code || e?.name || 'S3Error';
+    const httpStatus = e?.$metadata?.httpStatusCode;
+    const msg = (e?.message || 'Unable to reach Yandex S3.').slice(0, 140);
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      detail: err instanceof Error ? err.message.slice(0, 140) : 'Unable to reach Yandex S3.',
+      detail: `${awsCode}${httpStatus ? ` (HTTP ${httpStatus})` : ''}: ${msg}`,
     };
   }
 }
@@ -173,7 +200,7 @@ export interface StoredObjectResult {
 /**
  * Stores a tenant-scoped asset (`vault/{companyId}/{subBrandId}/{productId}/{fileName}`)
  * in Yandex Cloud Object Storage when configured, falling back cleanly to confined
- * local disk storage (`data/brand-assets/`) in local dev.
+ * local disk storage (`data/brand-assets/` or `/tmp/pulsecut/data/brand-assets/` on Vercel).
  */
 export async function storeVaultAssetObject(params: {
   companyId: string;
@@ -195,30 +222,22 @@ export async function storeVaultAssetObject(params: {
   const cfg = getS3StorageConfig();
   if (cfg.configured) {
     try {
-      const targetUrl = new URL(`${cfg.endpoint}/${encodeURIComponent(cfg.bucket)}/${objectKey}`);
-      const headers = buildS3SigV4Headers({
-        method: 'PUT',
-        url: targetUrl,
-        region: cfg.region,
-        accessKeyId: cfg.accessKeyId,
-        secretAccessKey: cfg.secretAccessKey,
-        contentType: params.mimeType,
-        payload: params.buffer,
-      });
-      const resp = await fetch(targetUrl.toString(), {
-        method: 'PUT',
-        headers,
-        body: new Uint8Array(params.buffer),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (resp.ok) {
-        return {
-          url: `${cfg.publicBaseUrl}/${objectKey}`,
-          key: objectKey,
-          provider: 's3_yandex',
-          byteLength: params.buffer.byteLength,
-        };
-      }
+      const client = createYandexS3Client(cfg);
+      await client.send(
+        new PutObjectCommand({
+          Bucket: cfg.bucket,
+          Key: objectKey,
+          Body: params.buffer,
+          ContentType: params.mimeType,
+        }),
+        { abortSignal: AbortSignal.timeout(15_000) }
+      );
+      return {
+        url: `${cfg.publicBaseUrl}/${objectKey}`,
+        key: objectKey,
+        provider: 's3_yandex',
+        byteLength: params.buffer.byteLength,
+      };
     } catch {
       // Graceful fallback to local confined disk if S3 endpoint is temporarily unreachable
     }

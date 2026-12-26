@@ -167,7 +167,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
 
       const res = await safeFetchJson<{
         ok?: boolean;
-        action?: 'clarify' | 'patch_scenes' | 'compile_film';
+        action?: 'chat' | 'clarify' | 'patch_scenes' | 'compile_film';
         reply?: string;
         patches?: SparseScenePatch[];
         inferredPlan?: InferredDirectorPlan;
@@ -188,15 +188,19 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         }),
       });
 
+      const action = res.data?.action || (res.ok ? 'chat' : undefined);
+      const isVideoAction = action === 'compile_film' || action === 'patch_scenes';
+
       const replyText =
         res.data?.reply ||
         res.error ||
-        `Got it — Producer is building your ${activeProduct.name} cut in the background now.`;
+        `Got it — tell me the video you'd like to create or edit for ${activeProduct.name}.`;
       const plan = res.data?.inferredPlan;
 
-      const inferredSummary = plan
-        ? `${plan.targetDurationSec}s · ${plan.aspectRatio} · ${plan.dominantRenderMode.replace('_', ' ')}`
-        : undefined;
+      const inferredSummary =
+        isVideoAction && plan
+          ? `${plan.targetDurationSec}s · ${plan.aspectRatio} · ${plan.dominantRenderMode.replace('_', ' ')}`
+          : undefined;
 
       setTurns((prev) => [
         ...prev,
@@ -205,16 +209,20 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
           role: 'assistant',
           text: replyText,
           inferredSummary,
-          audienceDiagnosis: res.data?.audienceDiagnosis,
-          suggestedMemory: res.data?.suggestedMemory,
+          audienceDiagnosis: isVideoAction ? res.data?.audienceDiagnosis : undefined,
+          suggestedMemory: isVideoAction ? res.data?.suggestedMemory : undefined,
         },
       ]);
 
-      // Producer runs asynchronously while Director chat stays 100% interactive
-      if (res.data?.action === 'patch_scenes' && Array.isArray(res.data.patches) && res.data.patches.length > 0) {
+      // Producer ONLY runs asynchronously when user explicitly requested creating/editing/rendering a video
+      if (
+        action === 'patch_scenes' &&
+        Array.isArray(res.data?.patches) &&
+        res.data.patches.length > 0
+      ) {
         onApplyDirectorPatches(res.data.patches, replyText);
         onStartBackgroundJob(prompt, plan);
-      } else if (res.data?.action !== 'clarify') {
+      } else if (action === 'compile_film') {
         onStartBackgroundJob(prompt, plan);
       }
 

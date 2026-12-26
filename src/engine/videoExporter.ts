@@ -40,7 +40,7 @@ export interface ExportPresetSpec {
   label: string;
   shortDesc: string;
   shortEdgePx: number;
-  fps: 30 | 60;
+  fps: 24 | 30 | 60;
   desktopOnly?: boolean;
 }
 
@@ -48,14 +48,14 @@ export const EXPORT_QUALITY_PRESETS: Record<ExportQualityPreset, ExportPresetSpe
   fast_540p: {
     id: 'fast_540p',
     label: 'Fast 540p',
-    shortDesc: 'Ultra-fast · 30fps',
+    shortDesc: 'Mobile-safe · 24fps',
     shortEdgePx: 540,
-    fps: 30,
+    fps: 24,
   },
   hd_720p: {
     id: 'hd_720p',
     label: 'Social HD 720p',
-    shortDesc: 'Balanced · 30fps',
+    shortDesc: 'Cloud default · 30fps',
     shortEdgePx: 720,
     fps: 30,
   },
@@ -95,7 +95,7 @@ export function isMobileOrLowMemoryDevice(): boolean {
 export function resolveExportDimensions(
   aspectRatio: AspectRatioPreset,
   preset: ExportQualityPreset
-): { width: number; height: number; fps: 30 | 60 } {
+): { width: number; height: number; fps: 24 | 30 | 60 } {
   // Mobile Memory Guard: default & cap 1080p to 30fps on mobile/low-memory devices
   const guardedPreset: ExportQualityPreset =
     preset === 'master_60fps' && isMobileOrLowMemoryDevice() ? 'full_1080p' : preset;
@@ -127,7 +127,7 @@ export interface ExportedVideoResult {
   fileSizeMb: number;
   width: number;
   height: number;
-  fps: 30 | 60;
+  fps: 24 | 30 | 60;
 }
 
 function createUniqueExportId(): string {
@@ -169,27 +169,27 @@ export async function detectRecommendedExportPreset(): Promise<{
 }> {
   const isMobile = isMobileOrLowMemoryDevice();
   if (detectSoftwareWebGL()) {
-    return { preset: isMobile ? 'hd_720p' : 'fast_540p', hasHardwareEncoder: false };
+    return { preset: 'fast_540p', hasHardwareEncoder: false };
   }
   if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
-    return { preset: isMobile ? 'hd_720p' : 'full_1080p', hasHardwareEncoder: false };
+    return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: false };
   }
   try {
     const hw = await VideoEncoder.isConfigSupported({
       codec: 'avc1.4d0028',
-      width: isMobile ? 720 : 1080,
-      height: isMobile ? 1280 : 1920,
-      framerate: 30,
-      bitrate: isMobile ? 3_400_000 : 5_500_000,
+      width: isMobile ? 540 : 1080,
+      height: isMobile ? 960 : 1920,
+      framerate: isMobile ? 24 : 30,
+      bitrate: isMobile ? 2_200_000 : 5_500_000,
       hardwareAcceleration: 'prefer-hardware',
     });
     if (hw?.supported) {
-      return { preset: isMobile ? 'hd_720p' : 'full_1080p', hasHardwareEncoder: true };
+      return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: true };
     }
   } catch {
     // Hardware probe unsupported
   }
-  return { preset: isMobile ? 'hd_720p' : 'full_1080p', hasHardwareEncoder: false };
+  return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: false };
 }
 
 function computeTargetBitrate(width: number, height: number, fps: number): number {
@@ -507,15 +507,142 @@ function canvasToJpegBase64(canvas: HTMLCanvasElement, quality = 0.9): Promise<s
  * to the Express backend's `/usr/bin/ffmpeg` (`libx264 yuv420p + AAC faststart`),
  * keeping mobile browser RAM near zero so 1080p exports never hit WebCodecs OOM.
  */
+async function exportTrailerVideoViaE2bCloud(
+  project: TrailerProject,
+  onProgress: (update: ExportProgressUpdate) => void,
+  abortSignal: AbortSignal | undefined
+): Promise<ExportedVideoResult> {
+  const cloudDims = resolveExportDimensions(project.format.aspectRatio, 'hd_720p');
+  const fps: 24 | 30 = 24;
+  const totalFrames = Math.max(
+    24,
+    Math.round(
+      project.scenes.reduce((acc, s) => acc + Math.max(1.2, s.durationSec ?? 2.5), 0) * fps
+    )
+  );
+  const containerLabel = `Cloud FFmpeg (E2B · 720p${fps} MP4)`;
+
+  onProgress({
+    phase: 'mixing_audio',
+    currentFrame: 0,
+    totalFrames,
+    percent: 12,
+    containerLabel: 'Preparing scenes & audio for E2B Cloud FFmpeg...',
+  });
+
+  let audioWavBase64: string | undefined;
+  try {
+    const durationSec = totalFrames / fps;
+    const mixed = await renderOfflineAudioMixdown(project, durationSec);
+    audioWavBase64 = encodeAudioBufferToWavBase64(mixed);
+  } catch {
+    // Cloud sandbox adds silent AAC bed if audio mixdown is unavailable on constrained devices
+  }
+
+  onProgress({
+    phase: 'encoding_frames',
+    currentFrame: Math.round(totalFrames * 0.45),
+    totalFrames,
+    percent: 48,
+    containerLabel: 'Rendering 720p MP4 in E2B Cloud Sandbox (0% phone RAM)...',
+  });
+
+  const resp = await fetch('/api/render-cloud', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      width: cloudDims.width,
+      height: cloudDims.height,
+      fps,
+      productName: project.brand.productName || 'PulseCut Studio',
+      domain: project.brand.publicDomain || project.brand.url || '',
+      audioWavBase64,
+      returnUrl: true,
+      scenes: project.scenes.map((sc) => ({
+        headline: sc.kineticText?.headline || sc.displayText || '',
+        subtitle: sc.kineticText?.sublabel || sc.narrationLine || '',
+        durationSec: Math.max(1.2, Math.min(10, sc.durationSec ?? 2.5)),
+        bgHex: project.brand.backgroundHex || '#111618',
+        accentHex: project.brand.accentHex || '#F4835B',
+        textHex: '#E6EDE8',
+      })),
+    }),
+    signal: abortSignal,
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(
+      errText
+        ? `Cloud FFmpeg (E2B) HTTP ${resp.status}: ${errText.slice(0, 180)}`
+        : `Cloud FFmpeg (E2B) failed with HTTP ${resp.status}.`
+    );
+  }
+
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  const exportId = project.exportId || createUniqueExportId();
+  const filename = buildUniqueExportFilename(project);
+  let blob: Blob;
+  let downloadUrl: string;
+  let durationSec = totalFrames / fps;
+
+  if (contentType.includes('application/json')) {
+    const json = (await resp.json()) as {
+      downloadUrl?: string;
+      durationSec?: number;
+      byteLength?: number;
+      error?: string;
+    };
+    if (!json.downloadUrl) {
+      throw new Error(json.error || 'E2B Cloud FFmpeg did not return a download URL.');
+    }
+    durationSec = Number(json.durationSec) || durationSec;
+    downloadUrl = json.downloadUrl;
+    const dlRes = await fetch(downloadUrl, { signal: abortSignal });
+    if (!dlRes.ok) {
+      throw new Error(`Could not fetch rendered MP4 from storage (HTTP ${dlRes.status}).`);
+    }
+    blob = await dlRes.blob();
+  } else {
+    const mp4ArrayBuffer = await resp.arrayBuffer();
+    if (!mp4ArrayBuffer || mp4ArrayBuffer.byteLength < 256) {
+      throw new Error('E2B Cloud FFmpeg returned an empty MP4 stream.');
+    }
+    blob = new Blob([mp4ArrayBuffer], { type: 'video/mp4' });
+    downloadUrl = URL.createObjectURL(blob);
+  }
+
+  onProgress({
+    phase: 'done',
+    currentFrame: totalFrames,
+    totalFrames,
+    percent: 100,
+    containerLabel,
+  });
+
+  return {
+    exportId,
+    blob,
+    downloadUrl,
+    filename,
+    containerLabel,
+    durationSec,
+    fileSizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
+    width: cloudDims.width,
+    height: cloudDims.height,
+    fps,
+  };
+}
+
 async function exportTrailerVideoViaServerFfmpeg(
   project: TrailerProject,
   imageCache: Map<string, HTMLImageElement>,
   videoCache: Map<string, HTMLVideoElement> | undefined,
   onProgress: (update: ExportProgressUpdate) => void,
   abortSignal: AbortSignal | undefined,
-  targetSpec: { width: number; height: number; fps: 30 | 60 }
+  targetSpec: { width: number; height: number; fps: 24 | 30 | 60 }
 ): Promise<ExportedVideoResult> {
-  const effectiveFps: 30 | 60 = targetSpec.fps;
+  const effectiveFps: 30 | 60 = targetSpec.fps === 60 ? 60 : 30;
   const exportProject: TrailerProject =
     effectiveFps === project.format.fps
       ? project
@@ -711,15 +838,31 @@ export async function exportTrailerVideo(
   abortSignal?: AbortSignal,
   qualityPreset?: ExportQualityPreset,
   renderEngine: ExportRenderEngine = 'browser_webcodecs',
-  videoCache?: Map<string, HTMLVideoElement>
+  videoCache?: Map<string, HTMLVideoElement>,
+  options?: { preferE2bCloud?: boolean; hasLocalFfmpeg?: boolean }
 ): Promise<ExportedVideoResult> {
   const isSoftwareGl = detectSoftwareWebGL();
   const isMobile = isMobileOrLowMemoryDevice();
+
+  // Primary zero-RAM pipeline: Cloud FFmpeg (E2B) whenever configured
+  if (renderEngine === 'server_ffmpeg' && options?.preferE2bCloud) {
+    try {
+      return await exportTrailerVideoViaE2bCloud(project, onProgress, abortSignal);
+    } catch (cloudErr: unknown) {
+      if (abortSignal?.aborted) {
+        throw cloudErr;
+      }
+      // Fall through cleanly to local server FFmpeg or mobile-safe 540p 24fps WebCodecs
+    }
+  }
+
   const chosenPreset: ExportQualityPreset =
-    qualityPreset ?? (await detectRecommendedExportPreset()).preset;
+    renderEngine === 'browser_webcodecs' && isMobile
+      ? 'fast_540p'
+      : qualityPreset ?? (await detectRecommendedExportPreset()).preset;
   const targetSpec = resolveExportDimensions(project.format.aspectRatio, chosenPreset);
 
-  if (renderEngine === 'server_ffmpeg') {
+  if (renderEngine === 'server_ffmpeg' && options?.hasLocalFfmpeg !== false) {
     try {
       return await exportTrailerVideoViaServerFfmpeg(
         project,
@@ -733,25 +876,35 @@ export async function exportTrailerVideo(
       if (abortSignal?.aborted) {
         throw serverErr;
       }
-      // Automatic crash-free fallback to Single-Context Browser WebCodecs if Server FFmpeg is unavailable
+      // Automatic crash-free fallback to Single-Context Browser WebCodecs (540p 24fps on mobile)
     }
   }
 
+  // Fallback Browser WebCodecs: strictly cap mobile to 540p 24fps to prevent 4GB RAM OOM crashes
+  const webcodecsTarget = isMobile
+    ? resolveExportDimensions(project.format.aspectRatio, 'fast_540p')
+    : targetSpec;
+
   // 1. Probe fastest supported WebCodecs pipeline for exact dimensions
+  const probeFps: 30 | 60 = webcodecsTarget.fps === 60 ? 60 : 30;
   const probedPipeline = await probeFastVideoPipeline(
-    targetSpec.width,
-    targetSpec.height,
-    targetSpec.fps,
+    webcodecsTarget.width,
+    webcodecsTarget.height,
+    probeFps,
     isSoftwareGl
   );
 
-  const effectiveFps: 30 | 60 = probedPipeline ? probedPipeline.effectiveFps : targetSpec.fps;
+  const effectiveFps: 24 | 30 | 60 = isMobile
+    ? 24
+    : probedPipeline
+      ? probedPipeline.effectiveFps
+      : webcodecsTarget.fps;
   const exportProject: TrailerProject =
     effectiveFps === project.format.fps
       ? project
       : {
           ...project,
-          format: { ...project.format, fps: effectiveFps },
+          format: { ...project.format, fps: effectiveFps === 24 ? 30 : effectiveFps },
         };
 
   const totalFrames = getTotalFrames(

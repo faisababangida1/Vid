@@ -31,11 +31,43 @@ export function isVoyageConfigured(): boolean {
   return Boolean(process.env.VOYAGE_API_KEY?.trim());
 }
 
-function getYandexPostgresPool(): Pool | null {
-  const connUrl = (process.env.YANDEX_DATABASE_URL || '').trim();
-  if (!connUrl) return null;
+export function normalizeYandexPostgresUrl(rawUrl: string): {
+  connectionString: string;
+  disableSsl: boolean;
+} {
+  const trimmed = rawUrl.trim();
+  const disableSsl = /[?&]sslmode=disable(?:&|$)/i.test(trimmed);
+  try {
+    const parsed = new URL(trimmed);
+    parsed.searchParams.delete('sslmode');
+    parsed.searchParams.delete('sslrootcert');
+    parsed.searchParams.delete('sslcert');
+    parsed.searchParams.delete('sslkey');
+    return {
+      connectionString: parsed.toString(),
+      disableSsl,
+    };
+  } catch {
+    // Regex fallback for non-standard connection URI strings
+    const stripped = trimmed
+      .replace(/([?&])(sslmode|sslrootcert|sslcert|sslkey)=[^&]*(&?)/gi, (_m, lead, _k, trail) => {
+        if (lead === '?' && trail === '&') return '?';
+        if (lead === '&' && trail === '&') return '&';
+        return '';
+      })
+      .replace(/[?&]$/, '');
+    return {
+      connectionString: stripped,
+      disableSsl,
+    };
+  }
+}
 
-  if (cachedPgPool && cachedPgUrl === connUrl) {
+function getYandexPostgresPool(): Pool | null {
+  const rawConnUrl = (process.env.YANDEX_DATABASE_URL || '').trim();
+  if (!rawConnUrl) return null;
+
+  if (cachedPgPool && cachedPgUrl === rawConnUrl) {
     return cachedPgPool;
   }
 
@@ -45,13 +77,13 @@ function getYandexPostgresPool(): Pool | null {
     pgTablesReady = false;
   }
 
-  const disableSsl = /sslmode=disable/i.test(connUrl);
-  cachedPgUrl = connUrl;
+  const { connectionString, disableSsl } = normalizeYandexPostgresUrl(rawConnUrl);
+  cachedPgUrl = rawConnUrl;
   cachedPgPool = new Pool({
-    connectionString: connUrl,
+    connectionString,
     max: 4,
     idleTimeoutMillis: 15_000,
-    connectionTimeoutMillis: 4_500,
+    connectionTimeoutMillis: 5_000,
     ssl: disableSsl ? false : { rejectUnauthorized: false },
   });
   cachedPgPool.on('error', () => {

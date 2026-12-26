@@ -18,8 +18,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const SOURCE_DATA_DIR = path.resolve(__dirname, '..', '..', 'data');
+export const VERCEL_TMP_ROOT = '/tmp/pulsecut';
 export const BRAND_DATA_DIR = process.env.VERCEL
-  ? path.resolve(os.tmpdir(), 'pulsecut-data')
+  ? path.join(VERCEL_TMP_ROOT, 'data')
   : SOURCE_DATA_DIR;
 export const BRAND_ASSETS_DIR = path.resolve(BRAND_DATA_DIR, 'brand-assets');
 export const BRAND_KIT_FILE = path.resolve(BRAND_DATA_DIR, 'brand-kit.json');

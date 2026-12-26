@@ -71,6 +71,42 @@ export function createDirectorChatRouter(): Router {
         visualDirection: body.defaults?.visualDirection || body.visualDirection || 'luxury_editorial',
       });
 
+      // Conversational fast path: greetings & capability questions NEVER attach diagnosis cards or trigger renders
+      if (plan.intentType === 'chat') {
+        let chatReply = `Hey! I'm your Creative Director for ${active.product.name}. Ask me anything, or tell me the video you want to create (for example, "Make a 25s vertical launch reel for ${active.product.name}") and I'll direct and render it in the background.`;
+        if (process.env.GEMINI_API_KEY?.trim()) {
+          try {
+            const llmChat = await generateStructuredFlashLite({
+              useProDirector: Boolean(body.useProDirector),
+              taskInstruction:
+                'You are a friendly, concise Creative Director for a video studio. Reply in 1-2 short natural sentences. Do NOT start rendering or invent a film brief unless the user explicitly asked to create or edit a video.',
+              contents: `ACTIVE PRODUCT: ${active.product.name} (${active.product.domain})\nUSER MESSAGE: "${message}"\nRespond in strict JSON: { "reply": string }`,
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  reply: { type: 'STRING' },
+                },
+                required: ['reply'],
+              },
+            });
+            const parsedChat = JSON.parse(llmChat.text) as { reply?: string };
+            if (parsedChat?.reply?.trim()) {
+              chatReply = parsedChat.reply.trim();
+            }
+          } catch {
+            // Keep crisp deterministic greeting reply
+          }
+        }
+        res.json({
+          ok: true,
+          action: 'chat',
+          reply: chatReply,
+          inferredPlan: plan,
+          memoryApplied: [],
+        });
+        return;
+      }
+
       const audienceDiagnosis = buildAudienceDiagnosis({
         prompt: message,
         productName: active.product.name,
@@ -96,7 +132,6 @@ export function createDirectorChatRouter(): Router {
           reply: `Got it for ${active.product.name}. Before I cut the timeline, two quick choices:\n1. ${plan.clarifyingQuestions[0]}\n2. ${plan.clarifyingQuestions[1]}`,
           clarifyingQuestions: plan.clarifyingQuestions,
           inferredPlan: plan,
-          audienceDiagnosis,
           memoryApplied: memoryMatches.map((m) => ({ polarity: m.polarity, lesson: m.lesson })),
         });
         return;

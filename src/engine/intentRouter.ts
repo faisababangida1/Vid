@@ -8,7 +8,7 @@ import type {
 } from '../types/trailer';
 
 export interface InferredDirectorPlan {
-  intentType: 'create_film' | 'surgical_edit' | 'clarify';
+  intentType: 'chat' | 'create_film' | 'surgical_edit' | 'clarify';
   targetDurationSec: TargetDurationSec;
   aspectRatio: AspectRatioPreset;
   contentMode: ContentMode;
@@ -82,11 +82,46 @@ export function inferDirectorIntent(
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
 
-  // Detect surgical post-preview revision requests so untouched scenes stay intact
+  // Detect casual greetings, acknowledgments, or capability questions (never trigger renders!)
+  const isGreetingOrAck =
+    /^(hi+|hey+|hello+|yo+|good\s*(morning|afternoon|evening)|howdy|sup|thanks?|thank\s+you|cheers|ok+|okay|cool|nice|great|awesome|got\s+it|test|ping|testing)[\s!.?]*$/i.test(
+      clean
+    );
+
+  const hasExplicitVideoAction =
+    /\b(create|make|build|generate|render|export|produce|direct|film|shoot|animate|edit|cut|remix|re-?cut|trim|swap|tighten|zoom|faster|slower|shorter|longer|brighter|darker|softer|punchier|change\s+(the\s+)?hook|change\s+lighting|fluted\s*glass|orbit|dolly|keep\s+the\s+rest|scene\s*\d+|beat\s*\d+|screenshot\s*\d+)\b/i.test(
+      lower
+    );
+
+  const isCapabilityQuestion =
+    /\b(what\s+can\s+you\s+do|how\s+does\s+this\s+work|how\s+do\s+you\s+work|who\s+are\s+you|what\s+are\s+your\s+(features|capabilities)|can\s+you\s+help|explain|tell\s+me\s+about|what\s+formats|what\s+models|are\s+you\s+connected|is\s+it\s+working|hello\s+there|hi\s+there|hey\s+there)\b/i.test(
+      lower
+    ) ||
+    (clean.endsWith('?') && !/\b(create|make|build|generate|render|export|produce|edit|cut)\b/i.test(lower));
+
   const isSurgicalEdit =
     /\b(scene\s*\d+|beat\s*\d+|screenshot\s*\d+|make\s+(it|the|scene)|faster|slower|shorter|longer|zoom\s*(in|closer)|fluted\s*glass|change\s+(the\s+)?hook|swap|tighten|brighter|darker|softer|punchier|change\s+lighting|orbit|dolly|keep\s+the\s+rest)\b/i.test(
       lower
     );
+
+  // Return pure conversational chat intent on greetings, acks, or questions without explicit video action
+  if (
+    isGreetingOrAck ||
+    (isCapabilityQuestion && !isSurgicalEdit) ||
+    (!hasExplicitVideoAction && !isSurgicalEdit && !/\b(reel|tiktok|short|trailer|promo|commercial|launch\s+video|explainer|ad\b)/i.test(lower))
+  ) {
+    return {
+      intentType: 'chat',
+      targetDurationSec: defaults.durationSec,
+      aspectRatio: defaults.aspectRatio,
+      contentMode: defaults.contentMode,
+      visualDirection: defaults.visualDirection,
+      pacingLabel: 'conversational',
+      dominantRenderMode: 'hybrid_layered',
+      clarifyingQuestions: [],
+      rationale: 'Conversational message or capability question — replying directly without triggering a render.',
+    };
+  }
 
   // Infer duration
   let targetDurationSec: TargetDurationSec = defaults.durationSec;

@@ -155,23 +155,23 @@ export const FloatingMiniPreview: React.FC<FloatingMiniPreviewProps> = ({
       >
         <div
           data-testid="mobile-export-pill"
-          className="relative h-9 pl-3 pr-1.5 rounded-full bg-[#182023]/95 backdrop-blur-md border border-[#F4835B]/35 shadow-xl flex items-center gap-2 text-[#BFC9C1] overflow-hidden"
+          className="relative h-9 pl-3 pr-1.5 rounded-full bg-[#182023]/95 backdrop-blur-md border border-[#F4835B]/35 shadow-xl flex flex-nowrap items-center gap-2 text-[#BFC9C1] overflow-hidden whitespace-nowrap"
         >
           <button
             type="button"
             data-testid="pip-expand-pill-btn"
             onClick={() => setCollapsed(false)}
             aria-label={`Expand ${headerTitle} (${displayPercent}%) to watch or download`}
-            className="flex items-center gap-2 min-w-0 cursor-pointer text-left"
+            className="flex flex-nowrap items-center gap-2 min-w-0 cursor-pointer text-left whitespace-nowrap"
           >
             {statusIcon}
             <span
               data-testid="pip-stage-label"
-              className="text-xs font-semibold text-[#E6EDE8] truncate max-w-[140px]"
+              className="text-xs font-semibold text-[#E6EDE8] truncate max-w-[140px] whitespace-nowrap"
             >
               {headerTitle}
             </span>
-            <span className="font-mono tabular-nums text-[11px] text-[#FF9E6D] shrink-0">
+            <span className="font-mono tabular-nums text-[11px] text-[#FF9E6D] shrink-0 whitespace-nowrap">
               {displayPercent}%
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-[#6E7E7B] shrink-0" />

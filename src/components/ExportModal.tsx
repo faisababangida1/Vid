@@ -30,6 +30,7 @@ interface ExportModalProps {
   qualityPreset: ExportQualityPreset;
   renderEngine: ExportRenderEngine;
   hasFfmpegServer: boolean;
+  hasE2bCloudFfmpeg?: boolean;
   hasHardwareEncoder: boolean | null;
   isExporting: boolean;
   progress: ExportProgressUpdate | null;
@@ -50,6 +51,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   qualityPreset,
   renderEngine,
   hasFfmpegServer,
+  hasE2bCloudFfmpeg = false,
   hasHardwareEncoder,
   isExporting,
   progress,
@@ -146,7 +148,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   Background Render Pipeline
                 </label>
                 <span className="text-[10px] font-mono text-[#6E7E7B]">
-                  {hasFfmpegServer ? 'Server / E2B FFmpeg Default' : 'Browser WebCodecs Ready'}
+                  {hasE2bCloudFfmpeg
+                    ? 'Cloud FFmpeg (E2B) Online'
+                    : hasFfmpegServer
+                      ? 'Server FFmpeg Default'
+                      : 'Browser WebCodecs Ready'}
                 </span>
               </div>
 
@@ -167,14 +173,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-[#E6EDE8]">
                       <Server className="w-3.5 h-3.5 text-[#FF9E6D]" />
-                      Server / E2B FFmpeg
+                      {hasE2bCloudFfmpeg ? 'Cloud FFmpeg (E2B)' : 'Server / E2B FFmpeg'}
                     </span>
-                    <span className="text-[9px] font-mono font-semibold text-[#FF9E6D]">
-                      {hasFfmpegServer ? 'DEFAULT' : 'OFFLINE'}
+                    <span className={`text-[9px] font-mono font-semibold ${hasFfmpegServer ? 'text-emerald-400' : 'text-[#6E7E7B]'}`}>
+                      {hasE2bCloudFfmpeg ? 'ONLINE' : hasFfmpegServer ? 'DEFAULT' : 'OFFLINE'}
                     </span>
                   </div>
                   <p className="text-[10px] text-[#6E7E7B] mt-1 leading-snug">
-                    Background H.264 + AAC MP4 optimized for concise 15–35s Reels. Keeps chat free.
+                    {hasE2bCloudFfmpeg
+                      ? '720p H.264 MP4 rendered in E2B cloud sandbox (<45s, 0% phone RAM).'
+                      : 'Background H.264 + AAC MP4 optimized for concise 15–35s Reels. Keeps chat free.'}
                   </p>
                 </button>
 

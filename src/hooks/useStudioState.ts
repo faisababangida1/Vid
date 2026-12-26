@@ -455,10 +455,15 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
 
       if (capsRes.ok && capsRes.data) {
         const parsedCaps: ServerCapabilities = {
-          hasFfmpeg: Boolean(capsRes.data.hasFfmpeg),
+          hasFfmpeg: Boolean(capsRes.data.hasFfmpeg || capsRes.data.hasE2bCloudFfmpeg),
+          hasE2bCloudFfmpeg: Boolean(capsRes.data.hasE2bCloudFfmpeg),
+          hasLocalFfmpeg: Boolean(capsRes.data.hasLocalFfmpeg),
         };
         setCapabilities(parsedCaps);
         setExportRenderEngine(parsedCaps.hasFfmpeg ? 'server_ffmpeg' : 'browser_webcodecs');
+        if (parsedCaps.hasE2bCloudFfmpeg) {
+          setExportQualityPreset('hd_720p');
+        }
       } else {
         setExportRenderEngine('browser_webcodecs');
       }
@@ -2594,7 +2599,11 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
         controller.signal,
         exportQualityPreset,
         effectiveRenderEngine,
-        videoCacheRef.current
+        videoCacheRef.current,
+        {
+          preferE2bCloud: Boolean(capabilities.hasE2bCloudFfmpeg),
+          hasLocalFfmpeg: Boolean(capabilities.hasLocalFfmpeg),
+        }
       );
       lastExportUrlRef.current = res.downloadUrl;
       setExportResult(res);
@@ -2612,6 +2621,8 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     exportQualityPreset,
     exportRenderEngine,
     capabilities.hasFfmpeg,
+    capabilities.hasE2bCloudFfmpeg,
+    capabilities.hasLocalFfmpeg,
     audioController,
     synthesizeVoiceoverForProject,
   ]);
