@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BrandOnboardingSubmission } from '../components/BrandOnboardingModal';
 import { cleanPublicDomain } from '../engine/brandUtils';
-import { NGURU_WORKSPACE_PRESET } from '../presets/nguruPreset';
+import { BLANK_VAULT } from '../presets/blankPreset';
 import {
-  DEFAULT_STYLE_BIBLE,
   type CompanyEntity,
   type CompanyWorkspace,
   type ProductEntity,
@@ -22,61 +21,7 @@ import {
 import { safeFetchJson } from '../utils/safeFetchJson';
 
 function buildInitialLocalVault(): VaultHierarchy {
-  const ws = NGURU_WORKSPACE_PRESET;
-  return {
-    activeCompanyId: 'co-nguru-edtech',
-    activeSubBrandId: 'sb-nguru-schools',
-    activeProductId: 'prod-nguru-os',
-    companies: [
-      {
-        id: 'co-nguru-edtech',
-        name: ws.companyName,
-        industry: 'Education Technology',
-        defaultRegion: 'West Africa / Global English',
-        createdAt: ws.updatedAt || new Date().toISOString(),
-      },
-    ],
-    subBrands: [
-      {
-        id: 'sb-nguru-schools',
-        companyId: 'co-nguru-edtech',
-        name: 'Nguru Schools',
-        voiceTone: 'Warm, grounded, clear operational authority',
-        primaryHex: ws.primaryHex,
-        secondaryHex: ws.secondaryHex || '#0B3061',
-        accentHex: ws.accentHex,
-        backgroundHex: ws.backgroundHex,
-        fontVibe: ws.fontVibe,
-        logoUrl: ws.logoUrl,
-        cleanedLogoDataUrl: ws.cleanedLogoDataUrl,
-        logoHasDarkContent: ws.logoHasDarkContent,
-      },
-    ],
-    products: [
-      {
-        id: 'prod-nguru-os',
-        companyId: 'co-nguru-edtech',
-        subBrandId: 'sb-nguru-schools',
-        workspaceId: ws.id,
-        name: ws.productName,
-        spokenPronunciation: ws.spokenPronunciation,
-        domain: ws.domain,
-        url: ws.url,
-        tagline: ws.tagline,
-        audienceProfile: ws.audienceProfile,
-        visualCastingAndSetting: ws.visualCastingAndSetting || '',
-        corePainPoints: ws.corePainPoints,
-        connectedFeaturesList: ws.connectedFeaturesList,
-        realBenefits: ws.realBenefits,
-        forbiddenClaims: ws.forbiddenClaims,
-        assets: ws.taggedUIScreenshots,
-        defaultCTAs: ws.defaultCTAs,
-        styleBible: ws.styleBible || DEFAULT_STYLE_BIBLE,
-        updatedAt: ws.updatedAt || new Date().toISOString(),
-      },
-    ],
-    tasteMemory: [],
-  };
+  return BLANK_VAULT;
 }
 
 export function deriveWorkspaceFromVault(vault: VaultHierarchy): {
@@ -401,13 +346,17 @@ export function useBrandVault(onActiveWorkspaceSwitched?: (workspace: CompanyWor
 
       const cleanDom = cleanPublicDomain(
         submission.url,
-        derived.activeProduct.domain || 'nguru.org'
+        derived.activeProduct.domain || ''
       );
       const cleanFullUrl = submission.url.trim()
         ? /^https?:\/\//i.test(submission.url.trim())
           ? submission.url.trim()
-          : `https://${cleanDom}`
-        : `https://${cleanDom}`;
+          : cleanDom
+            ? `https://${cleanDom}`
+            : ''
+        : cleanDom
+          ? `https://${cleanDom}`
+          : '';
       const parsedKnowledge = parseKnowledgeText(submission.knowledge, derived.activeProduct);
       const nowIso = new Date().toISOString();
 

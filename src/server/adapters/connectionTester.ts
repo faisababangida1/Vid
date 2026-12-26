@@ -388,25 +388,71 @@ async function pingTelnyx(): Promise<ConnectionProbeResult> {
   }
 }
 
+export const CONNECTION_TEST_CACHE_TTL_MS = 30_000;
+
+export interface ConnectionTestReport {
+  checkedAt: string;
+  cached?: boolean;
+  cacheTtlMs?: number;
+  results: ConnectionProbeResult[];
+}
+
+let cachedConnectionReport: ConnectionTestReport | null = null;
+let cachedConnectionAtMs = 0;
+let inFlightConnectionTest: Promise<ConnectionTestReport> | null = null;
+
+export function clearConnectionTestCache(): void {
+  cachedConnectionReport = null;
+  cachedConnectionAtMs = 0;
+  inFlightConnectionTest = null;
+}
+
 /**
  * Live-pings all configured Active Studio Engine providers in parallel with strict 5s timeouts.
- * Never returns raw keys, secrets, tokens, or connection URLs.
+ * Caches results for 30 seconds server-side (and deduplicates concurrent requests) so rapid clicks
+ * never trip Voyage AI's 3 RPM rate limit. Never returns raw keys, secrets, tokens, or URLs.
  */
-export async function runActiveConnectionTests(): Promise<{
-  checkedAt: string;
-  results: ConnectionProbeResult[];
-}> {
-  const results = await Promise.all([
-    pingGemini(),
-    pingYandexDb(),
-    pingYandexBucket(),
-    pingVoyage(),
-    pingE2b(),
-    pingNimble(),
-    pingTelnyx(),
-  ]);
-  return {
-    checkedAt: new Date().toISOString(),
-    results,
-  };
+export async function runActiveConnectionTests(): Promise<ConnectionTestReport> {
+  const now = Date.now();
+  if (
+    cachedConnectionReport &&
+    now - cachedConnectionAtMs < CONNECTION_TEST_CACHE_TTL_MS
+  ) {
+    return {
+      ...cachedConnectionReport,
+      cached: true,
+      cacheTtlMs: Math.max(0, CONNECTION_TEST_CACHE_TTL_MS - (now - cachedConnectionAtMs)),
+    };
+  }
+
+  if (inFlightConnectionTest) {
+    return inFlightConnectionTest;
+  }
+
+  inFlightConnectionTest = (async () => {
+    try {
+      const results = await Promise.all([
+        pingGemini(),
+        pingYandexDb(),
+        pingYandexBucket(),
+        pingVoyage(),
+        pingE2b(),
+        pingNimble(),
+        pingTelnyx(),
+      ]);
+      const fresh: ConnectionTestReport = {
+        checkedAt: new Date().toISOString(),
+        cached: false,
+        cacheTtlMs: CONNECTION_TEST_CACHE_TTL_MS,
+        results,
+      };
+      cachedConnectionReport = fresh;
+      cachedConnectionAtMs = Date.now();
+      return fresh;
+    } finally {
+      inFlightConnectionTest = null;
+    }
+  })();
+
+  return inFlightConnectionTest;
 }

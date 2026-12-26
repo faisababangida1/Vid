@@ -111,7 +111,7 @@ export const BrandOnboardingModal: React.FC<BrandOnboardingModalProps> = ({
   const handleAutoFillFromUrl = async () => {
     const clean = cleanPublicDomain(websiteUrl, '');
     if (!clean) {
-      setFeedback({ kind: 'error', text: 'Enter a valid public website URL first (e.g. nguru.org).' });
+      setFeedback({ kind: 'error', text: 'Enter a valid public website URL first (e.g. yourbrand.com).' });
       return;
     }
     setExtracting(true);
@@ -263,7 +263,7 @@ export const BrandOnboardingModal: React.FC<BrandOnboardingModalProps> = ({
                 required
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="e.g. Nguru Technologies"
+                placeholder="e.g. Your Company"
                 className="w-full h-9 px-3 rounded-lg bg-[#111618] border border-[#BFC9C1]/15 text-xs text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]/65"
               />
             </div>
@@ -282,7 +282,7 @@ export const BrandOnboardingModal: React.FC<BrandOnboardingModalProps> = ({
                 required
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
-                placeholder="e.g. Nguru OS"
+                placeholder="e.g. Your Product"
                 className="w-full h-9 px-3 rounded-lg bg-[#111618] border border-[#BFC9C1]/15 text-xs text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]/65"
               />
             </div>
@@ -305,7 +305,7 @@ export const BrandOnboardingModal: React.FC<BrandOnboardingModalProps> = ({
                   type="text"
                   value={websiteUrl}
                   onChange={(e) => setWebsiteUrl(e.target.value)}
-                  placeholder="https://nguru.org"
+                  placeholder="https://yourbrand.com"
                   className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#111618] border border-[#BFC9C1]/15 text-xs font-mono text-[#E6EDE8] focus:outline-none focus:border-[#F4835B]/65"
                 />
               </div>

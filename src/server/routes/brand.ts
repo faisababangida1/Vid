@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type Request, type Response } from 'express';
-import { INITIAL_BRAND } from '../../presets/nguruPreset';
+import { BLANK_BRAND } from '../../presets/blankPreset';
 import type { BrandProfile } from '../../types/trailer';
 import { normalizeHex, sanitizeTrailerCopy } from '../clients';
 import {
@@ -241,7 +241,7 @@ export function createBrandRouter(): Router {
       const brandKit = readPersistedBrandKit();
       res.json({ ok: true, brandKit });
     } catch {
-      res.json({ ok: true, brandKit: normalizeSavedBrandKit(INITIAL_BRAND) });
+      res.json({ ok: true, brandKit: normalizeSavedBrandKit(BLANK_BRAND) });
     }
   });
 

@@ -1,11 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  ListObjectsV2Command,
-  PutObjectCommand,
-  S3Client,
-} from '@aws-sdk/client-s3';
 import { BRAND_ASSETS_DIR } from '../dataStore';
 
 export const YANDEX_S3_ENDPOINT = 'https://storage.yandexcloud.net';
@@ -21,14 +16,25 @@ export interface S3StorageConfig {
   publicBaseUrl: string;
 }
 
+function cleanEnvSecret(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function sanitizeS3BucketName(raw: string): string {
-  return raw.trim().replace(/^\/+|\/+$/g, '');
+  return cleanEnvSecret(raw).replace(/^\/+|\/+$/g, '');
 }
 
 export function getS3StorageConfig(): S3StorageConfig {
   const bucket = sanitizeS3BucketName(process.env.YANDEX_S3_BUCKET || '');
-  const accessKeyId = (process.env.YANDEX_S3_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.YANDEX_S3_SECRET_ACCESS_KEY || '').trim();
+  const accessKeyId = cleanEnvSecret(process.env.YANDEX_S3_ACCESS_KEY_ID);
+  const secretAccessKey = cleanEnvSecret(process.env.YANDEX_S3_SECRET_ACCESS_KEY);
 
   const configured = Boolean(bucket && accessKeyId && secretAccessKey);
   return {
@@ -42,29 +48,6 @@ export function getS3StorageConfig(): S3StorageConfig {
   };
 }
 
-let cachedS3Client: S3Client | null = null;
-let cachedS3Key = '';
-
-export function createYandexS3Client(cfg: S3StorageConfig): S3Client {
-  const cacheKey = `${cfg.endpoint}|${cfg.region}|${cfg.bucket}|${cfg.accessKeyId}`;
-  if (cachedS3Client && cachedS3Key === cacheKey) {
-    return cachedS3Client;
-  }
-  cachedS3Key = cacheKey;
-  cachedS3Client = new S3Client({
-    endpoint: YANDEX_S3_ENDPOINT,
-    region: YANDEX_S3_REGION,
-    forcePathStyle: true,
-    requestChecksumCalculation: 'WHEN_REQUIRED',
-    responseChecksumValidation: 'WHEN_REQUIRED',
-    credentials: {
-      accessKeyId: cfg.accessKeyId,
-      secretAccessKey: cfg.secretAccessKey,
-    },
-  });
-  return cachedS3Client;
-}
-
 function sha256Hex(input: string | Buffer): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
@@ -73,9 +56,15 @@ function hmacSha256(key: string | Buffer, data: string): Buffer {
   return crypto.createHmac('sha256', key).update(data).digest();
 }
 
+function encodeRfc3986(str: string): string {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) =>
+    `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
 /**
- * Computes AWS Signature V4 headers for Yandex Cloud Object Storage
- * (https://storage.yandexcloud.net, region ru-central1).
+ * Computes clean AWS Signature V4 path-style headers for Yandex Cloud Object Storage
+ * (https://storage.yandexcloud.net, region ru-central1) with zero checksum headers.
  */
 export function buildS3SigV4Headers(params: {
   method: 'PUT' | 'GET' | 'HEAD' | 'DELETE';
@@ -83,7 +72,7 @@ export function buildS3SigV4Headers(params: {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
-  contentType: string;
+  contentType?: string;
   payload: Buffer;
   now?: Date;
 }): Record<string, string> {
@@ -94,20 +83,26 @@ export function buildS3SigV4Headers(params: {
   const host = params.url.host;
   const canonicalUri = params.url.pathname
     .split('/')
-    .map((seg) => encodeURIComponent(decodeURIComponent(seg)))
+    .map((seg) => encodeRfc3986(decodeURIComponent(seg)))
     .join('/');
 
   const canonicalQuery = Array.from(params.url.searchParams.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .sort(([a, av], [b, bv]) => (a === b ? av.localeCompare(bv) : a.localeCompare(b)))
+    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
     .join('&');
 
-  const canonicalHeaders =
-    `content-type:${params.contentType}\n` +
-    `host:${host}\n` +
-    `x-amz-content-sha256:${payloadHash}\n` +
-    `x-amz-date:${amzDate}\n`;
-  const signedHeaders = 'content-type;host;x-amz-content-sha256;x-amz-date';
+  const includeContentType = Boolean(params.contentType && params.method === 'PUT');
+  const headerEntries: Array<[string, string]> = [];
+  if (includeContentType) {
+    headerEntries.push(['content-type', params.contentType!.trim()]);
+  }
+  headerEntries.push(['host', host]);
+  headerEntries.push(['x-amz-content-sha256', payloadHash]);
+  headerEntries.push(['x-amz-date', amzDate]);
+  headerEntries.sort(([a], [b]) => a.localeCompare(b));
+
+  const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v}\n`).join('');
+  const signedHeaders = headerEntries.map(([k]) => k).join(';');
 
   const canonicalRequest = [
     params.method,
@@ -132,17 +127,25 @@ export function buildS3SigV4Headers(params: {
   const kSigning = hmacSha256(kService, 'aws4_request');
   const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
 
-  return {
-    'Content-Type': params.contentType,
+  const out: Record<string, string> = {
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': amzDate,
     Authorization: `AWS4-HMAC-SHA256 Credential=${params.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
   };
+  if (includeContentType) {
+    out['Content-Type'] = params.contentType!.trim();
+  }
+  return out;
+}
+
+function parseXmlTag(xml: string, tag: string): string {
+  const m = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(xml);
+  return m ? m[1].trim() : '';
 }
 
 /**
- * Live signed bucket readiness ping against Yandex Cloud Object Storage.
- * Never returns raw keys or signatures.
+ * Live clean SigV4 path-style readiness ping against Yandex Cloud Object Storage
+ * (no checksum headers). Reports key lengths on signing errors without exposing secrets.
  */
 export async function pingYandexS3(): Promise<{
   ok: boolean;
@@ -159,33 +162,49 @@ export async function pingYandexS3(): Promise<{
     };
   }
   try {
-    const client = createYandexS3Client(cfg);
-    await client.send(
-      new ListObjectsV2Command({
-        Bucket: cfg.bucket,
-        MaxKeys: 1,
-      }),
-      { abortSignal: AbortSignal.timeout(5_000) }
-    );
-    return {
-      ok: true,
-      latencyMs: Date.now() - started,
-      detail: `Yandex S3 bucket "${cfg.bucket}" reachable (${cfg.region}).`,
-    };
-  } catch (err: unknown) {
-    const e = err as {
-      Code?: string;
-      name?: string;
-      message?: string;
-      $metadata?: { httpStatusCode?: number };
-    };
-    const awsCode = e?.Code || e?.name || 'S3Error';
-    const httpStatus = e?.$metadata?.httpStatusCode;
-    const msg = (e?.message || 'Unable to reach Yandex S3.').slice(0, 140);
+    const url = new URL(`${cfg.endpoint}/${encodeRfc3986(cfg.bucket)}?list-type=2&max-keys=1`);
+    const headers = buildS3SigV4Headers({
+      method: 'GET',
+      url,
+      region: cfg.region,
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+      payload: Buffer.alloc(0),
+    });
+
+    const resp = await fetch(url.toString(), {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    if (resp.ok) {
+      return {
+        ok: true,
+        latencyMs: Date.now() - started,
+        detail: `Yandex S3 bucket "${cfg.bucket}" reachable (${cfg.region}, SigV4 path-style).`,
+      };
+    }
+
+    const xml = (await resp.text().catch(() => '')).trim();
+    const awsCode = parseXmlTag(xml, 'Code') || 'S3Error';
+    const awsMsg = parseXmlTag(xml, 'Message') || `HTTP ${resp.status}`;
+    const keyHint =
+      resp.status === 403 || /SignatureDoesNotMatch|InvalidAccessKeyId/i.test(awsCode)
+        ? ` [key lengths: ID=${cfg.accessKeyId.length}, Secret=${cfg.secretAccessKey.length}; expected ID=25, Secret=40]`
+        : '';
+
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      detail: `${awsCode}${httpStatus ? ` (HTTP ${httpStatus})` : ''}: ${msg}`,
+      detail: `${awsCode} (HTTP ${resp.status}): ${awsMsg.slice(0, 140)}${keyHint}`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Unable to reach Yandex S3.';
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: `${msg.slice(0, 140)} [key lengths: ID=${cfg.accessKeyId.length}, Secret=${cfg.secretAccessKey.length}; expected ID=25, Secret=40]`,
     };
   }
 }
@@ -222,22 +241,31 @@ export async function storeVaultAssetObject(params: {
   const cfg = getS3StorageConfig();
   if (cfg.configured) {
     try {
-      const client = createYandexS3Client(cfg);
-      await client.send(
-        new PutObjectCommand({
-          Bucket: cfg.bucket,
-          Key: objectKey,
-          Body: params.buffer,
-          ContentType: params.mimeType,
-        }),
-        { abortSignal: AbortSignal.timeout(15_000) }
-      );
-      return {
-        url: `${cfg.publicBaseUrl}/${objectKey}`,
-        key: objectKey,
-        provider: 's3_yandex',
-        byteLength: params.buffer.byteLength,
-      };
+      const encodedKey = objectKey.split('/').map(encodeRfc3986).join('/');
+      const url = new URL(`${cfg.endpoint}/${encodeRfc3986(cfg.bucket)}/${encodedKey}`);
+      const headers = buildS3SigV4Headers({
+        method: 'PUT',
+        url,
+        region: cfg.region,
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+        contentType: params.mimeType,
+        payload: params.buffer,
+      });
+      const resp = await fetch(url.toString(), {
+        method: 'PUT',
+        headers,
+        body: new Uint8Array(params.buffer),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (resp.ok) {
+        return {
+          url: `${cfg.publicBaseUrl}/${objectKey}`,
+          key: objectKey,
+          provider: 's3_yandex',
+          byteLength: params.buffer.byteLength,
+        };
+      }
     } catch {
       // Graceful fallback to local confined disk if S3 endpoint is temporarily unreachable
     }

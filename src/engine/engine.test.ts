@@ -55,11 +55,22 @@ import { buildReadyToPostSocialKit } from './socialKit';
 import { safeParseJson } from '../utils/safeFetchJson';
 import { resolvePersistentVaultState } from '../utils/brandVaultIdb';
 import {
+  DIRECTOR_VOICE_PRESETS,
+  normalizeDirectorVoiceId,
+  resolveRequestedVoiceFromMessage,
+} from '../utils/directorVoices';
+import { CONNECTION_TEST_CACHE_TTL_MS } from '../server/adapters/connectionTester';
+import {
   DEFAULT_NGURU_STRATEGIST_CONCEPTS,
   INITIAL_BRAND,
   NGURU_OS_PROJECT,
   NGURU_WORKSPACE_PRESET,
 } from '../presets/nguruPreset';
+import {
+  BLANK_BRAND,
+  BLANK_PROJECT,
+  BLANK_WORKSPACE,
+} from '../presets/blankPreset';
 import {
   buildLiteralSafeSceneAction,
   buildMicroCutTimelineForSettings,
@@ -1238,7 +1249,7 @@ test('Mobile voice mic error mapper produces clear actionable messages for commo
   assert.ok(/hear|heard|voice|closer/i.test(noSpeech));
 });
 
-test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts with maxDuration 60 and dynamic try/catch handler', () => {
+test('Vercel compatibility: vercel.json builds self-contained ESM api/index.mjs via vercel-build with maxDuration 60', () => {
   const vercelCfg = JSON.parse(
     fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
   ) as {
@@ -1247,33 +1258,36 @@ test('Vercel compatibility: vercel.json routes /api/(.*) to /api/index.ts with m
     functions?: Record<string, { maxDuration?: number }>;
     rewrites?: Array<{ source: string; destination: string }>;
   };
-  assert.equal(vercelCfg.buildCommand, 'npm run build');
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
+  ) as { scripts?: Record<string, string> };
+
+  assert.equal(vercelCfg.buildCommand, 'npm run vercel-build');
   assert.equal(vercelCfg.outputDirectory, 'dist');
-  assert.equal(vercelCfg.functions?.['api/index.ts']?.maxDuration, 60);
+  assert.equal(vercelCfg.functions?.['api/index.mjs']?.maxDuration, 60);
+  assert.ok(
+    pkg.scripts?.['vercel-build']?.includes('--outfile=api/index.mjs'),
+    'package.json must define vercel-build bundling to api/index.mjs'
+  );
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), 'api/index.ts')), false);
   assert.ok(Array.isArray(vercelCfg.rewrites));
   const apiRewriteIdx = vercelCfg.rewrites!.findIndex(
-    (r) => r.source === '/api/(.*)' && r.destination === '/api/index.ts'
+    (r) => r.source === '/api/(.*)' && r.destination === '/api/index.mjs'
   );
   const spaRewriteIdx = vercelCfg.rewrites!.findIndex(
     (r) => r.source === '/(.*)' && r.destination === '/index.html'
   );
-  assert.ok(apiRewriteIdx >= 0, 'vercel.json must rewrite /api/(.*) to /api/index.ts');
+  assert.ok(apiRewriteIdx >= 0, 'vercel.json must rewrite /api/(.*) to /api/index.mjs');
   assert.ok(spaRewriteIdx >= 0, 'vercel.json must rewrite /(.*) to /index.html');
   assert.ok(
     apiRewriteIdx < spaRewriteIdx,
     '/api/(.*) rewrite must appear BEFORE /(.*) SPA fallback'
   );
 
-  const apiEntry = fs.readFileSync(path.resolve(process.cwd(), 'api/index.ts'), 'utf8');
-  assert.ok(apiEntry.includes('export default async function handler'));
-  assert.ok(apiEntry.includes("await import('../server')"));
-  assert.ok(apiEntry.includes('try {'));
-  assert.ok(apiEntry.includes('catch'));
-
   const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
   assert.ok(serverSrc.includes('export default app'));
   assert.ok(serverSrc.includes('!process.env.VERCEL && !isProd'));
-  assert.ok(serverSrc.includes('if (!process.env.VERCEL'));
+  assert.ok(serverSrc.includes('isDirectEntry'));
 });
 
 test('Brand Vault IndexedDB persistence overrides serverless cold-start defaults while honoring newer Yandex PostgreSQL state', () => {
@@ -1360,4 +1374,99 @@ test('Yandex Postgres URL normalization, S3 bucket trimming, chat intent guard, 
   assert.equal(mobileDims.width, 540);
   assert.equal(mobileDims.height, 960);
   assert.equal(mobileDims.fps, 24);
+});
+
+test('Blank slate defaults, exact duration & engine intent routing, and clean SigV4 GET headers', () => {
+  assert.equal(BLANK_PROJECT.scenes.length, 0);
+  assert.equal(BLANK_PROJECT.voiceVolume, 0);
+  assert.equal(BLANK_BRAND.productName, '');
+  assert.equal(BLANK_BRAND.publicDomain, '');
+  assert.equal(BLANK_WORKSPACE.productName, '');
+
+  const defaults = {
+    durationSec: 30 as TargetDurationSec,
+    aspectRatio: '9:16' as const,
+    contentMode: 'product_showcase' as const,
+    visualDirection: 'luxury_editorial' as const,
+  };
+
+  const twoSec = inferDirectorIntent('make a 2s title card test saying Hello World', defaults);
+  assert.equal(twoSec.intentType, 'create_film');
+  assert.equal(twoSec.exactDurationSec, 2);
+  assert.equal(twoSec.recommendedEngine, 'e2b_code_motion');
+  assert.equal(twoSec.wantsNarration, false);
+
+  const sixSecOmni = inferDirectorIntent('create a 6s realistic sunset over ocean clip', defaults);
+  assert.equal(sixSecOmni.intentType, 'create_film');
+  assert.equal(sixSecOmni.exactDurationSec, 6);
+  assert.equal(sixSecOmni.recommendedEngine, 'gemini_omni_flash');
+  assert.equal(sixSecOmni.dominantRenderMode, 'generative_footage');
+
+  const hybridPlan = inferDirectorIntent(
+    'make a 15s vertical ad with real people and 3D UI dashboard cards',
+    defaults
+  );
+  assert.equal(hybridPlan.exactDurationSec, 15);
+  assert.equal(hybridPlan.recommendedEngine, 'hybrid');
+  assert.equal(hybridPlan.dominantRenderMode, 'hybrid_layered');
+
+  const getHeaders = buildS3SigV4Headers({
+    method: 'GET',
+    url: new URL('https://storage.yandexcloud.net/demo-bucket?list-type=2&max-keys=1'),
+    region: 'ru-central1',
+    accessKeyId: 'YCAJEDEMOKEY1234567890123',
+    secretAccessKey: 'YCPDEMOSECRET987654321098765432109876543',
+    contentType: 'application/xml',
+    payload: Buffer.alloc(0),
+    now: new Date('2026-12-26T12:00:00.000Z'),
+  });
+  assert.equal(getHeaders['Content-Type'], undefined);
+  assert.equal(
+    Object.keys(getHeaders).some((k) => k.toLowerCase().startsWith('x-amz-checksum-')),
+    false
+  );
+  assert.ok(getHeaders.Authorization.includes('SignedHeaders=host;x-amz-content-sha256;x-amz-date'));
+});
+
+test('Director 4-voice selector, natural chat voice switching, and 30s connection test cache', () => {
+  assert.equal(DIRECTOR_VOICE_PRESETS.length, 4);
+  assert.deepEqual(
+    DIRECTOR_VOICE_PRESETS.map((v) => v.id),
+    ['Telnyx.Ultra.Clara', 'Telnyx.Ultra.aura', 'gemini_warm', 'gemini_crisp']
+  );
+  assert.equal(normalizeDirectorVoiceId('aura'), 'Telnyx.Ultra.aura');
+  assert.equal(normalizeDirectorVoiceId('Gemini Crisp'), 'gemini_crisp');
+
+  assert.equal(
+    resolveRequestedVoiceFromMessage('Can you switch your voice to Aura?', 'Telnyx.Ultra.Clara'),
+    'Telnyx.Ultra.aura'
+  );
+  assert.equal(
+    resolveRequestedVoiceFromMessage('Use Gemini Crisp voice please', 'Telnyx.Ultra.Clara'),
+    'gemini_crisp'
+  );
+  assert.equal(
+    resolveRequestedVoiceFromMessage('Change your voice', 'Telnyx.Ultra.Clara'),
+    'Telnyx.Ultra.aura'
+  );
+  assert.equal(
+    resolveRequestedVoiceFromMessage('Make a 2s title card test saying Hello', 'Telnyx.Ultra.Clara'),
+    null
+  );
+
+  const defaults = {
+    durationSec: 30 as TargetDurationSec,
+    aspectRatio: '9:16' as const,
+    contentMode: 'product_showcase' as const,
+    visualDirection: 'luxury_editorial' as const,
+  };
+  assert.equal(
+    inferDirectorIntent('switch your voice to Aura', defaults).intentType,
+    'chat'
+  );
+  assert.equal(
+    inferDirectorIntent('swap voice to Gemini Warm', defaults).intentType,
+    'chat'
+  );
+  assert.equal(CONNECTION_TEST_CACHE_TTL_MS, 30_000);
 });

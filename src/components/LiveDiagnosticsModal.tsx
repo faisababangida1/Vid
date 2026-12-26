@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ConnectionProbeResult } from '../server/adapters/connectionTester';
+import { loadSavedDirectorVoice } from '../utils/directorVoices';
 import {
   probeBrowserVoiceDiagnostics,
   speakDirectorWithFallback,
@@ -128,10 +129,11 @@ export const LiveDiagnosticsModal: React.FC<LiveDiagnosticsModalProps> = ({
   const handleTestVoiceReply = async () => {
     setVoiceTestStatus('Testing voice output…');
     const res = await speakDirectorWithFallback('PulseCut Director audio is ready.', {
+      voice: loadSavedDirectorVoice(),
       onStart: (provider) => {
         const label =
           provider === 'telnyx'
-            ? 'Telnyx TTS'
+            ? 'Telnyx Neural TTS'
             : provider === 'gemini_tts'
               ? 'Gemini TTS'
               : 'Web Speech fallback';
@@ -141,9 +143,10 @@ export const LiveDiagnosticsModal: React.FC<LiveDiagnosticsModalProps> = ({
         setVoiceTestStatus((cur) => (cur ? `${cur} · Done` : 'Audio check complete'));
       },
       onBlocked: (note) => setVoiceTestStatus(note),
+      onError: (errDetail) => setVoiceTestStatus(errDetail),
     });
     if (!res.ok) {
-      setVoiceTestStatus('Speech playback unavailable on this browser.');
+      setVoiceTestStatus(res.error || 'Neural TTS playback failed.');
     }
   };
 

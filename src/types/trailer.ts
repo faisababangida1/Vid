@@ -921,7 +921,7 @@ export const VIRAL_HOOK_FRAMEWORKS: Record<
     label: 'Behind-the-Scenes Story',
     shortLabel: 'Behind Scenes',
     pattern: 'Open inside a specific timestamp and real-world moment the viewer recognizes instantly.',
-    exampleFormula: 'It is 8:15 AM on Monday, and one small breakdown is about to derail the whole week.',
+    exampleFormula: 'Open inside one specific moment when a quiet mistake threatens the whole week.',
   },
   contrarian_take: {
     label: 'Contrarian Take',

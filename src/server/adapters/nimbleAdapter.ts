@@ -11,8 +11,8 @@ function buildNicheFallbackTrends(niche: string, productName: string): TrendItem
     {
       id: 'trend-tt-1',
       platform: 'tiktok',
-      title: `8:15 AM Operational Breakdown → Instant Relief (${cleanNiche})`,
-      hookText: `It is 8:15 AM on Monday and one manual habit is quietly leaking half your week.`,
+      title: `Operational Breakdown → Instant Relief (${cleanNiche})`,
+      hookText: `One small manual habit is quietly costing half your week.`,
       url: 'https://www.tiktok.com/@pulsecut-benchmarks/video/815am-hook',
       viewsLabel: '1.4M views',
       engagementRate: '8.9% save/share',

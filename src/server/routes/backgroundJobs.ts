@@ -126,23 +126,26 @@ export function createBackgroundJobsRouter(): Router {
       record.emitter.emit('event', ev);
     };
 
+    const engineName =
+      inferred.recommendedEngine === 'gemini_omni_flash'
+        ? 'Gemini Omni Flash'
+        : inferred.recommendedEngine === 'hybrid'
+          ? 'Hybrid (Omni Flash + Code Motion)'
+          : 'Code Motion + E2B Cloud FFmpeg';
+
     const modeLabelMap: Record<StudioWorkspaceMode, string> = {
-      auto: `Auto Director (${inferred.dominantRenderMode.replace('_', ' ')})`,
-      motion_lab: 'Motion Lab (3D UI, shaders & kinetic type)',
-      cinema_ai: 'Cinema AI (Gemini Omni 1.2 Flash footage)',
-      hybrid_mix: 'Hybrid Mix (layered plate + 3D UI + word-locked captions)',
+      auto: engineName,
+      motion_lab: 'Code Motion + E2B Cloud FFmpeg',
+      cinema_ai: 'Gemini Omni Flash (gemini-omni-1.2-flash)',
+      hybrid_mix: 'Hybrid (Omni Flash + Code Motion)',
       studio_3d: `3D Studio (${body.gpuRuntime || 'L4'} GPU Blender Cycles)`,
     };
 
+    const labelName = active.product.name.trim() || 'your video';
     const headlines =
       Array.isArray(body.sceneHeadlines) && body.sceneHeadlines.length > 0
         ? body.sceneHeadlines.slice(0, 6)
-        : [
-            `Opening Hook — ${active.product.name}`,
-            'Operational Friction Beat',
-            `${active.product.name} Live Reveal`,
-            `Visit ${active.product.domain}`,
-          ];
+        : [prompt.slice(0, 48)];
 
     // Run non-blocking staged progression asynchronously
     void (async () => {
@@ -150,56 +153,51 @@ export function createBackgroundJobsRouter(): Router {
         'stage',
         'Planning',
         12,
-        `Planning ${inferred.targetDurationSec}s ${inferred.aspectRatio} timeline via ${modeLabelMap[mode]}...`
+        `Planning ${inferred.exactDurationSec}s ${inferred.aspectRatio} timeline via ${modeLabelMap[mode]}...`
       );
-      await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 400));
 
       push(
         'scene_preview',
         'Planning',
         26,
-        `Locked isolated Brand Vault context for ${active.product.name} (${active.isolatedMemory.length} taste rules).`,
+        active.product.name.trim()
+          ? `Locked Brand Vault context for ${labelName} (${active.isolatedMemory.length} taste rules).`
+          : `Ready on blank slate (${inferred.exactDurationSec}s exact duration).`,
         { sceneIndex: 0, sceneHeadline: headlines[0] }
       );
-      await new Promise((r) => setTimeout(r, 600));
+      await new Promise((r) => setTimeout(r, 450));
 
       push(
         'stage',
         'Generating Visuals',
-        48,
-        mode === 'studio_3d'
-          ? `Compiling Blender Cycles lighting & camera path (${body.gpuRuntime || 'L4'})...`
-          : mode === 'cinema_ai'
-            ? `Synthesizing live-action B-roll clips & editorial stills...`
-            : `Synthesizing 3D UI cards, tactile shaders & visual plates...`,
-        { sceneIndex: 1, sceneHeadline: headlines[1] || headlines[0] }
+        52,
+        inferred.recommendedEngine === 'gemini_omni_flash' || mode === 'cinema_ai'
+          ? `Routing clip to Gemini Omni Flash (gemini-omni-1.2-flash)...`
+          : mode === 'studio_3d'
+            ? `Compiling Blender Cycles lighting & camera path (${body.gpuRuntime || 'L4'})...`
+            : `Preparing ${inferred.exactDurationSec}s motion layout for E2B Cloud FFmpeg...`,
+        { sceneIndex: Math.min(1, headlines.length - 1), sceneHeadline: headlines[1] || headlines[0] }
       );
-      await new Promise((r) => setTimeout(r, 700));
-
-      push(
-        'scene_preview',
-        'Generating Visuals',
-        68,
-        `Word-synced voiceover and safe-zone geometry check passed.`,
-        { sceneIndex: Math.min(2, headlines.length - 1), sceneHeadline: headlines[2] || headlines[0] }
-      );
-      await new Promise((r) => setTimeout(r, 650));
+      await new Promise((r) => setTimeout(r, 450));
 
       push(
         'stage',
         'Rendering',
-        86,
-        `Compositing 180° shutter velocity blur & beat-locked transitions...`,
-        { sceneIndex: Math.min(3, headlines.length - 1), sceneHeadline: headlines[3] || headlines[0] }
+        84,
+        inferred.wantsNarration
+          ? `Finalizing ${inferred.exactDurationSec}s cut with narration sync...`
+          : `Finalizing ${inferred.exactDurationSec}s cut (no narration)...`,
+        { sceneIndex: Math.min(2, headlines.length - 1), sceneHeadline: headlines[2] || headlines[0] }
       );
-      await new Promise((r) => setTimeout(r, 550));
+      await new Promise((r) => setTimeout(r, 400));
 
       record.status = 'completed';
       push(
         'complete',
         'Complete',
         100,
-        `${active.product.name} video preview is ready to watch or download as MP4.`,
+        `${inferred.exactDurationSec}s preview ready to watch or download as MP4.`,
         { sceneIndex: 0, sceneHeadline: headlines[0] }
       );
     })();

@@ -258,6 +258,19 @@ export async function testMicAndAudioNow(): Promise<{
   }
 }
 
+let activeObjectUrl: string | null = null;
+
+function revokeActiveObjectUrl(): void {
+  if (activeObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeObjectUrl);
+    } catch {
+      // Ignore
+    }
+    activeObjectUrl = null;
+  }
+}
+
 export function stopDirectorSpeech(): void {
   if (activeAudioEl) {
     try {
@@ -268,6 +281,7 @@ export function stopDirectorSpeech(): void {
     }
     activeAudioEl = null;
   }
+  revokeActiveObjectUrl();
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
@@ -278,20 +292,27 @@ export function stopDirectorSpeech(): void {
 }
 
 /**
- * Speaks a concise Director reply via:
- *   1. Telnyx TTS (/api/voice/tts)
- *   2. Gemini 3.8 Flash-Lite TTS (/api/voice/tts automatic server fallback)
- *   3. Browser Web Speech API (window.speechSynthesis fallback)
+ * Speaks a concise Director reply via `/api/director-tts`:
+ *   1. Telnyx Neural TTS (`POST https://api.telnyx.com/v2/text-to-speech/speech`, `audio/mpeg` bytes)
+ *   2. Gemini 3.8 Flash-Lite TTS (`audio/wav` bytes)
+ * NEVER silently falls back to robotic browser `window.speechSynthesis` when TELNYX_API_KEY
+ * or GEMINI_API_KEY is configured — surfaces the exact HTTP error to the Voice badge tooltip instead.
  */
 export async function speakDirectorWithFallback(
   text: string,
   callbacks?: {
+    voice?: string;
     onStart?: (provider: 'telnyx' | 'gemini_tts' | 'web_speech') => void;
     onEnd?: () => void;
     onBlocked?: (note: string) => void;
+    onError?: (errorDetail: string) => void;
   }
-): Promise<{ ok: boolean; provider: 'telnyx' | 'gemini_tts' | 'web_speech' | 'none' }> {
-  const cleanText = text.replace(/\s+/g, ' ').trim().slice(0, 340);
+): Promise<{
+  ok: boolean;
+  provider: 'telnyx' | 'gemini_tts' | 'web_speech' | 'none';
+  error?: string;
+}> {
+  const cleanText = text.replace(/\s+/g, ' ').trim().slice(0, 480);
   if (!cleanText) {
     callbacks?.onEnd?.();
     return { ok: false, provider: 'none' };
@@ -301,67 +322,107 @@ export async function speakDirectorWithFallback(
   await unlockMobileAudio();
 
   try {
-    const res = await safeFetchJson<{
-      ok?: boolean;
-      provider?: 'telnyx' | 'gemini_tts' | 'web_speech_fallback';
-      audioUrl?: string;
-    }>('/api/voice/tts', {
+    const resp = await fetch('/api/director-tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: cleanText }),
+      body: JSON.stringify({
+        text: cleanText,
+        voice: callbacks?.voice || 'Telnyx.Ultra.Clara',
+      }),
     });
 
-    if (res.ok && res.data?.audioUrl) {
-      const provider = res.data.provider === 'gemini_tts' ? 'gemini_tts' : 'telnyx';
-      const audio = new Audio(res.data.audioUrl);
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+
+    if (resp.ok && contentType.startsWith('audio/')) {
+      const headerProvider = (resp.headers.get('x-tts-provider') || '').toLowerCase();
+      const provider: 'telnyx' | 'gemini_tts' =
+        headerProvider === 'gemini_tts' ? 'gemini_tts' : 'telnyx';
+      const blob = await resp.blob();
+      if (blob.size < 64) {
+        const emptyErr = `HTTP ${resp.status} /api/director-tts: Empty audio response.`;
+        callbacks?.onError?.(emptyErr);
+        callbacks?.onEnd?.();
+        return { ok: false, provider: 'none', error: emptyErr };
+      }
+
+      const objectUrl = URL.createObjectURL(blob);
+      activeObjectUrl = objectUrl;
+      const audio = new Audio(objectUrl);
       audio.preload = 'auto';
       activeAudioEl = audio;
 
       return await new Promise((resolve) => {
         let settled = false;
-        const finish = (ok: boolean, resolvedProvider: 'telnyx' | 'gemini_tts' | 'web_speech' | 'none') => {
+        const finish = (
+          ok: boolean,
+          resolvedProvider: 'telnyx' | 'gemini_tts' | 'web_speech' | 'none',
+          errMsg?: string
+        ) => {
           if (settled) return;
           settled = true;
           if (activeAudioEl === audio) activeAudioEl = null;
+          if (activeObjectUrl === objectUrl) revokeActiveObjectUrl();
+          if (errMsg) callbacks?.onError?.(errMsg);
           callbacks?.onEnd?.();
-          resolve({ ok, provider: resolvedProvider });
+          resolve({ ok, provider: resolvedProvider, error: errMsg });
         };
 
         audio.onended = () => finish(true, provider);
         audio.onerror = () => {
-          if (activeAudioEl === audio) activeAudioEl = null;
-          const wsOk = speakViaBrowserWebSpeech(cleanText, callbacks);
-          if (!wsOk) finish(false, 'none');
-          else {
-            settled = true;
-            resolve({ ok: true, provider: 'web_speech' });
-          }
+          finish(false, 'none', `Audio playback failed for ${provider} stream.`);
         };
 
         callbacks?.onStart?.(provider);
-        void audio.play().catch(() => {
-          if (activeAudioEl === audio) activeAudioEl = null;
-          const wsOk = speakViaBrowserWebSpeech(cleanText, callbacks);
-          if (!wsOk) {
-            callbacks?.onBlocked?.('Tap Voice On once to allow audio playback on this device.');
-            finish(false, 'none');
-          } else {
-            settled = true;
-            resolve({ ok: true, provider: 'web_speech' });
-          }
+        void audio.play().catch((playErr: unknown) => {
+          const msg =
+            playErr instanceof Error && playErr.name === 'NotAllowedError'
+              ? 'Tap Voice On once to unlock audio playback on this device.'
+              : `Audio playback blocked (${playErr instanceof Error ? playErr.message : 'autoplay policy'}).`;
+          callbacks?.onBlocked?.(msg);
+          finish(false, 'none', msg);
         });
       });
     }
-  } catch {
-    // Fall through cleanly to Web Speech API
-  }
 
-  const spoke = speakViaBrowserWebSpeech(cleanText, callbacks);
-  if (spoke) {
-    return { ok: true, provider: 'web_speech' };
+    // Non-audio or error response from /api/director-tts
+    let allowBrowserFallback = false;
+    let exactError = `HTTP ${resp.status} /api/director-tts`;
+    try {
+      const textBody = await resp.text();
+      if (textBody.trim()) {
+        try {
+          const parsed = JSON.parse(textBody) as {
+            error?: string;
+            allowBrowserFallback?: boolean;
+          };
+          allowBrowserFallback = parsed.allowBrowserFallback === true;
+          if (parsed.error) {
+            exactError = `HTTP ${resp.status}: ${parsed.error}`;
+          }
+        } catch {
+          exactError = `HTTP ${resp.status}: ${textBody.replace(/<[^>]+>/g, ' ').trim().slice(0, 180)}`;
+        }
+      }
+    } catch {
+      // Keep status-only message
+    }
+
+    if (allowBrowserFallback) {
+      const spoke = speakViaBrowserWebSpeech(cleanText, callbacks);
+      if (spoke) {
+        return { ok: true, provider: 'web_speech' };
+      }
+    }
+
+    callbacks?.onError?.(exactError);
+    callbacks?.onEnd?.();
+    return { ok: false, provider: 'none', error: exactError };
+  } catch (err: unknown) {
+    const netErr = `Network error calling /api/director-tts: ${err instanceof Error ? err.message : 'connection failed'}`;
+    callbacks?.onError?.(netErr);
+    callbacks?.onEnd?.();
+    return { ok: false, provider: 'none', error: netErr };
   }
-  callbacks?.onEnd?.();
-  return { ok: false, provider: 'none' };
 }
 
 function speakViaBrowserWebSpeech(

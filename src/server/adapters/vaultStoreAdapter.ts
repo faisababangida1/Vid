@@ -356,7 +356,7 @@ export function buildDefaultVaultFromWorkspaces(): VaultHierarchy {
     subBrands.push({
       id: subBrandId,
       companyId,
-      name: `${ws.productName} Studio`,
+      name: ws.productName.trim() ? `${ws.productName.trim()} Studio` : '',
       voiceTone: 'Warm, confident, clear human storyteller',
       primaryHex: ws.primaryHex,
       secondaryHex: ws.secondaryHex || '#0B3061',
@@ -375,7 +375,7 @@ export function buildDefaultVaultFromWorkspaces(): VaultHierarchy {
       workspaceId: ws.id,
       name: ws.productName,
       spokenPronunciation: ws.spokenPronunciation,
-      domain: cleanPublicDomain(ws.domain || ws.url, 'nguru.org'),
+      domain: cleanPublicDomain(ws.domain || ws.url, ''),
       url: ws.url,
       tagline: ws.tagline,
       audienceProfile: ws.audienceProfile,
@@ -472,20 +472,20 @@ export function normalizeVaultHierarchy(raw: Partial<VaultHierarchy> | null | un
       return Boolean(sb && sb.companyId === String(p.companyId || ''));
     })
     .map((p, idx) => {
-      const domain = cleanPublicDomain(String(p.domain || p.url || 'example.com'), 'example.com');
+      const domain = cleanPublicDomain(String(p.domain || p.url || ''), '');
       return {
         id: sanitizeEntityId(p.id, `prod-${idx + 1}`),
         companyId: String(p.companyId),
         subBrandId: String(p.subBrandId),
         workspaceId: p.workspaceId ? sanitizeEntityId(p.workspaceId, 'ws') : undefined,
-        name: String(p.name || `Product ${idx + 1}`).trim().slice(0, 80),
+        name: String(p.name || '').trim().slice(0, 80),
         spokenPronunciation: p.spokenPronunciation
           ? String(p.spokenPronunciation).trim().slice(0, 60)
           : undefined,
         domain,
-        url: String(p.url || `https://${domain}`).trim().slice(0, 256),
+        url: String(p.url || (domain ? `https://${domain}` : '')).trim().slice(0, 256),
         tagline: String(p.tagline || '').trim().slice(0, 240),
-        audienceProfile: String(p.audienceProfile || 'Modern customers').trim().slice(0, 260),
+        audienceProfile: String(p.audienceProfile || '').trim().slice(0, 260),
         visualCastingAndSetting: String(p.visualCastingAndSetting || '').trim().slice(0, 600),
         corePainPoints: Array.isArray(p.corePainPoints)
           ? p.corePainPoints.map((x) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 8)
@@ -556,7 +556,6 @@ export function normalizeVaultHierarchy(raw: Partial<VaultHierarchy> | null | un
 }
 
 export function readVaultHierarchy(): VaultHierarchy {
-  bootstrapVaultFileFromExample();
   if (VAULT_FILE.startsWith(BRAND_DATA_DIR + path.sep) && fs.existsSync(VAULT_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')) as Partial<VaultHierarchy>;

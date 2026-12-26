@@ -270,7 +270,7 @@ def wrap_lines(txt, max_chars=24):
 
 segment_files = []
 for idx, sc in enumerate(scenes):
-    dur = max(0.8, min(15.0, float(sc.get("durationSec", 2.5))))
+    dur = max(0.5, min(30.0, float(sc.get("durationSec", 2.0))))
     bg = sc.get("bgHex", "#111618").lstrip("#")
     accent = sc.get("accentHex", "#F4835B").lstrip("#")
     seg_out = os.path.join(WORK, f"seg_{idx:03d}.mp4")
@@ -400,16 +400,16 @@ export async function renderVideoInE2bSandbox(params: {
 
   const safeScenes = (params.scenes.length > 0 ? params.scenes : [
     {
-      headline: params.productName || 'PulseCut Studio',
-      subtitle: 'Rendered in E2B Cloud FFmpeg',
-      durationSec: 4,
+      headline: params.productName || 'PulseCut',
+      subtitle: '',
+      durationSec: 2,
     },
   ])
     .slice(0, 30)
     .map((sc) => ({
       headline: String(sc.headline || '').slice(0, 140),
       subtitle: String(sc.subtitle || '').slice(0, 200),
-      durationSec: Math.max(1.0, Math.min(12.0, Number(sc.durationSec) || 2.5)),
+      durationSec: Math.max(0.5, Math.min(30.0, Number(sc.durationSec) || 2.0)),
       bgHex: cleanHex(sc.bgHex, '#111618'),
       accentHex: cleanHex(sc.accentHex, '#F4835B'),
       textHex: cleanHex(sc.textHex, '#E6EDE8'),

@@ -10,7 +10,7 @@ import {
   resolveVisualCasting,
   workspaceToBrandProfile,
 } from '../engine/workspaceStore';
-import { INITIAL_BRAND, NGURU_WORKSPACE_PRESET } from '../presets/nguruPreset';
+import { BLANK_BRAND, BLANK_WORKSPACE } from '../presets/blankPreset';
 import type { BrandProfile, CompanyWorkspace, UploadedScreenshot } from '../types/trailer';
 import { normalizeHex } from './clients';
 
@@ -40,16 +40,27 @@ export const BRAND_ASSET_MIME_MAP: Record<string, string> = {
 
 /**
  * Auto-bootstraps local gitignored `data/workspaces.json` and `data/brand-kit.json`
- * from committed sanitized `*.example.json` templates on first startup.
+ * as clean blank-slate profiles on first startup (never seeds hardcoded demo brands).
  */
 export function bootstrapLocalDataFromExamples(): void {
   try {
     fs.mkdirSync(BRAND_DATA_DIR, { recursive: true });
-    if (!fs.existsSync(WORKSPACES_FILE) && fs.existsSync(WORKSPACES_EXAMPLE_FILE)) {
-      fs.copyFileSync(WORKSPACES_EXAMPLE_FILE, WORKSPACES_FILE);
+    if (!fs.existsSync(WORKSPACES_FILE)) {
+      fs.writeFileSync(
+        WORKSPACES_FILE,
+        JSON.stringify(
+          {
+            activeWorkspaceId: BLANK_WORKSPACE.id,
+            workspaces: [BLANK_WORKSPACE],
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
     }
-    if (!fs.existsSync(BRAND_KIT_FILE) && fs.existsSync(BRAND_KIT_EXAMPLE_FILE)) {
-      fs.copyFileSync(BRAND_KIT_EXAMPLE_FILE, BRAND_KIT_FILE);
+    if (!fs.existsSync(BRAND_KIT_FILE)) {
+      fs.writeFileSync(BRAND_KIT_FILE, JSON.stringify(BLANK_BRAND, null, 2), 'utf8');
     }
   } catch {
     // Non-fatal on read-only container layers
@@ -92,13 +103,11 @@ export function isSafeBrandAssetUrl(val: string): boolean {
 export function normalizeSavedBrandKit(raw: Partial<BrandProfile> | null | undefined): BrandProfile {
   const src = raw || {};
   const publicDomain = cleanPublicDomain(
-    String(src.publicDomain || src.url || INITIAL_BRAND.publicDomain),
-    'nguru.org'
+    String(src.publicDomain || src.url || ''),
+    ''
   );
-  const rawUrl = String(src.url || `https://${publicDomain}`).trim();
-  const cleanUrl = /os\.nguru\.org/i.test(rawUrl)
-    ? 'https://nguru.org'
-    : rawUrl || `https://${publicDomain}`;
+  const rawUrl = String(src.url || (publicDomain ? `https://${publicDomain}` : '')).trim();
+  const cleanUrl = rawUrl || (publicDomain ? `https://${publicDomain}` : '');
 
   let safeLogo = '';
   if (typeof src.logoUrl === 'string' && src.logoUrl.trim()) {
@@ -163,31 +172,28 @@ export function normalizeSavedBrandKit(raw: Partial<BrandProfile> | null | undef
     publicDomain,
     companyName:
       typeof src.companyName === 'string' ? src.companyName.trim().slice(0, 80) : undefined,
-    productName:
-      String(src.productName || INITIAL_BRAND.productName).trim().slice(0, 60) || 'Brand Studio',
+    productName: String(src.productName || BLANK_BRAND.productName).trim().slice(0, 60),
     spokenPronunciation:
       typeof src.spokenPronunciation === 'string'
         ? src.spokenPronunciation.trim().slice(0, 60)
         : undefined,
-    tagline:
-      sanitizeBrandClosingCopy(
-        String(src.tagline || INITIAL_BRAND.tagline).trim().slice(0, 220),
-        publicDomain
-      ) || INITIAL_BRAND.tagline,
-    primaryHex: normalizeHex(src.primaryHex, INITIAL_BRAND.primaryHex),
-    secondaryHex: normalizeHex(src.secondaryHex, INITIAL_BRAND.secondaryHex || '#0B3061'),
-    accentHex: normalizeHex(src.accentHex, INITIAL_BRAND.accentHex),
-    backgroundHex: normalizeHex(src.backgroundHex, INITIAL_BRAND.backgroundHex),
+    tagline: sanitizeBrandClosingCopy(
+      String(src.tagline || BLANK_BRAND.tagline).trim().slice(0, 220),
+      publicDomain
+    ),
+    primaryHex: normalizeHex(src.primaryHex, BLANK_BRAND.primaryHex),
+    secondaryHex: normalizeHex(src.secondaryHex, BLANK_BRAND.secondaryHex || '#182023'),
+    accentHex: normalizeHex(src.accentHex, BLANK_BRAND.accentHex),
+    backgroundHex: normalizeHex(src.backgroundHex, BLANK_BRAND.backgroundHex),
     fontVibe,
     logoUrl: safeLogo,
     cleanedLogoDataUrl: safeCleanLogo,
     logoHasDarkContent:
       typeof src.logoHasDarkContent === 'boolean' ? src.logoHasDarkContent : undefined,
-    deepContext:
-      sanitizeBrandClosingCopy(
-        String(src.deepContext || INITIAL_BRAND.deepContext).trim().slice(0, 5000),
-        publicDomain
-      ) || INITIAL_BRAND.deepContext,
+    deepContext: sanitizeBrandClosingCopy(
+      String(src.deepContext || BLANK_BRAND.deepContext).trim().slice(0, 5000),
+      publicDomain
+    ),
     screenshots: safeScreenshots,
   };
 }
@@ -199,15 +205,15 @@ export interface PersistedWorkspacesPayload {
 
 export function normalizeWorkspaceRecord(
   raw: Partial<CompanyWorkspace> | null | undefined,
-  fallback: CompanyWorkspace = NGURU_WORKSPACE_PRESET
+  fallback: CompanyWorkspace = BLANK_WORKSPACE
 ): CompanyWorkspace {
   const src = raw || {};
   const domain = cleanPublicDomain(
     String(src.domain || src.url || fallback.domain),
-    fallback.domain || 'example.com'
+    fallback.domain || ''
   );
   const brandNorm = normalizeSavedBrandKit({
-    url: src.url || `https://${domain}`,
+    url: src.url || (domain ? `https://${domain}` : ''),
     publicDomain: domain,
     companyName: src.companyName || fallback.companyName,
     productName: src.productName || fallback.productName,
@@ -249,22 +255,15 @@ export function normalizeWorkspaceRecord(
         .filter((f) => Boolean(f.title))
     : fallback.connectedFeaturesList;
 
-  const isNguruWs =
-    safeId === NGURU_WORKSPACE_PRESET.id || domain.toLowerCase().includes('nguru.org');
   const rawPron = String(src.spokenPronunciation ?? fallback.spokenPronunciation ?? '')
     .trim()
     .slice(0, 60);
-  const upgradedPron =
-    isNguruWs && (!rawPron || /^ngoo[\s-]?roo$/i.test(rawPron)) ? 'En-goo-roo' : rawPron;
   const audienceProfile =
-    String(src.audienceProfile || fallback.audienceProfile).trim().slice(0, 220) ||
-    'Modern teams and business owners';
+    String(src.audienceProfile || fallback.audienceProfile).trim().slice(0, 220);
   const rawCasting = String(src.visualCastingAndSetting || '').trim();
   const visualCastingAndSetting =
     rawCasting.slice(0, 600) ||
-    (isNguruWs
-      ? NGURU_WORKSPACE_PRESET.visualCastingAndSetting
-      : resolveVisualCasting({ audienceProfile }));
+    (audienceProfile ? resolveVisualCasting({ audienceProfile }) : '');
 
   const rawOrganicCta = String(
     src.defaultCTAs?.organicCommentCta || fallback.defaultCTAs.organicCommentCta
@@ -277,25 +276,16 @@ export function normalizeWorkspaceRecord(
     .trim()
     .slice(0, 260);
   const rawKeyword = String(
-    src.defaultCTAs?.commentKeyword || fallback.defaultCTAs.commentKeyword || 'SYSTEM'
+    src.defaultCTAs?.commentKeyword || fallback.defaultCTAs.commentKeyword || ''
   )
     .trim()
     .toUpperCase()
     .slice(0, 24);
 
-  const upgradedOrganicCta =
-    isNguruWs && (!rawOrganicCta || /Comment "CALM"/i.test(rawOrganicCta))
-      ? NGURU_WORKSPACE_PRESET.defaultCTAs.organicCommentCta
-      : rawOrganicCta || 'Comment "SYSTEM" below for our 1-page checklist.';
-  const upgradedKeyword =
-    isNguruWs && (!rawKeyword || rawKeyword === 'CALM' || rawKeyword === 'GUIDE')
-      ? NGURU_WORKSPACE_PRESET.defaultCTAs.commentKeyword
-      : rawKeyword || 'SYSTEM';
-  const upgradedDirectCta =
-    isNguruWs &&
-    (!rawDirectCta || /^Automate your school operations at nguru\.org$/i.test(rawDirectCta))
-      ? NGURU_WORKSPACE_PRESET.defaultCTAs.directProductCta
-      : rawDirectCta || `Explore ${domain}`;
+  const upgradedPron = rawPron;
+  const upgradedOrganicCta = rawOrganicCta;
+  const upgradedKeyword = rawKeyword;
+  const upgradedDirectCta = rawDirectCta || (domain ? `Explore ${domain}` : '');
 
   return {
     id: safeId,
@@ -344,10 +334,10 @@ export function writePersistedWorkspaces(
     throw new Error('Workspaces file path escaped confinement directory.');
   }
   const normalizedList = (payload.workspaces || []).map((w, idx) =>
-    normalizeWorkspaceRecord(w, idx === 0 ? NGURU_WORKSPACE_PRESET : (w as CompanyWorkspace))
+    normalizeWorkspaceRecord(w, idx === 0 ? BLANK_WORKSPACE : (w as CompanyWorkspace))
   );
   const safeList =
-    normalizedList.length > 0 ? normalizedList : [normalizeWorkspaceRecord(NGURU_WORKSPACE_PRESET)];
+    normalizedList.length > 0 ? normalizedList : [normalizeWorkspaceRecord(BLANK_WORKSPACE)];
   const activeId = safeList.some((w) => w.id === payload.activeWorkspaceId)
     ? payload.activeWorkspaceId
     : safeList[0].id;
@@ -374,7 +364,7 @@ export function readPersistedWorkspaces(): PersistedWorkspacesPayload {
       ) as Partial<PersistedWorkspacesPayload>;
       if (Array.isArray(parsed.workspaces) && parsed.workspaces.length > 0) {
         const list = parsed.workspaces.map((w) =>
-          normalizeWorkspaceRecord(w, NGURU_WORKSPACE_PRESET)
+          normalizeWorkspaceRecord(w, BLANK_WORKSPACE)
         );
         const activeId = list.some((w) => w.id === parsed.activeWorkspaceId)
           ? String(parsed.activeWorkspaceId)
@@ -386,17 +376,17 @@ export function readPersistedWorkspaces(): PersistedWorkspacesPayload {
     }
   }
 
-  let migratedPrimary = normalizeWorkspaceRecord(NGURU_WORKSPACE_PRESET);
+  let migratedPrimary = normalizeWorkspaceRecord(BLANK_WORKSPACE);
   if (BRAND_KIT_FILE.startsWith(BRAND_DATA_DIR + path.sep) && fs.existsSync(BRAND_KIT_FILE)) {
     try {
       const legacyKit = normalizeSavedBrandKit(JSON.parse(fs.readFileSync(BRAND_KIT_FILE, 'utf8')));
       migratedPrimary = normalizeWorkspaceRecord({
-        ...NGURU_WORKSPACE_PRESET,
+        ...BLANK_WORKSPACE,
         ...brandProfileToWorkspacePatch(legacyKit),
-        id: NGURU_WORKSPACE_PRESET.id,
+        id: BLANK_WORKSPACE.id,
       });
     } catch {
-      // Keep clean preset
+      // Keep clean blank slate
     }
   }
   const seeded: PersistedWorkspacesPayload = {
@@ -448,7 +438,7 @@ export function readPersistedBrandKit(): BrandProfile {
     // Fallback to legacy brand-kit file
   }
   if (!BRAND_KIT_FILE.startsWith(BRAND_DATA_DIR + path.sep)) {
-    return normalizeSavedBrandKit(INITIAL_BRAND);
+    return normalizeSavedBrandKit(BLANK_BRAND);
   }
   try {
     if (fs.existsSync(BRAND_KIT_FILE)) {
@@ -457,9 +447,9 @@ export function readPersistedBrandKit(): BrandProfile {
       return normalizeSavedBrandKit(parsed);
     }
   } catch {
-    // Fall back to initial Brand Kit
+    // Fall back to blank Brand Kit
   }
-  return normalizeSavedBrandKit(INITIAL_BRAND);
+  return normalizeSavedBrandKit(BLANK_BRAND);
 }
 
 export function writePersistedBrandKit(

@@ -42,9 +42,9 @@ export function buildWorkspaceDeepContext(ws: CompanyWorkspace): string {
 }
 
 export function workspaceToBrandProfile(ws: CompanyWorkspace): BrandProfile {
-  const domain = cleanPublicDomain(ws.domain || ws.url, 'example.com');
+  const domain = cleanPublicDomain(ws.domain || ws.url, '');
   return {
-    url: ws.url || `https://${domain}`,
+    url: ws.url || (domain ? `https://${domain}` : ''),
     publicDomain: domain,
     companyName: ws.companyName,
     productName: ws.productName,
@@ -1335,8 +1335,8 @@ export function buildMicroCutTimelineForSettings(
       line: `Almost nobody notices this leak in week one — yet ${pains[0].toLowerCase()}.`,
     },
     behind_the_scenes: {
-      head: '8:15 AM. One slip starts the fire.',
-      line: `Watch how one small Monday morning gap derails an entire week. ${pains[0]}.`,
+      head: 'One quiet moment shifts everything.',
+      line: `Watch how one small workflow gap changes the entire day. ${pains[0]}.`,
     },
     contrarian_take: {
       head: 'Working harder will not fix this',

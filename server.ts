@@ -195,7 +195,11 @@ async function startLocalServer() {
   }
 }
 
-if (!process.env.VERCEL && process.env.PULSECUT_NO_LISTEN !== '1') {
+const isDirectEntry =
+  typeof process.argv[1] === 'string' &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (!process.env.VERCEL && process.env.PULSECUT_NO_LISTEN !== '1' && isDirectEntry) {
   void startLocalServer();
 }
 

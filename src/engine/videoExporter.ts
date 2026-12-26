@@ -514,12 +514,11 @@ async function exportTrailerVideoViaE2bCloud(
 ): Promise<ExportedVideoResult> {
   const cloudDims = resolveExportDimensions(project.format.aspectRatio, 'hd_720p');
   const fps: 24 | 30 = 24;
-  const totalFrames = Math.max(
-    24,
-    Math.round(
-      project.scenes.reduce((acc, s) => acc + Math.max(1.2, s.durationSec ?? 2.5), 0) * fps
-    )
+  const totalSec = Math.max(
+    0.5,
+    project.scenes.reduce((acc, s) => acc + Math.max(0.5, s.durationSec ?? 2.0), 0)
   );
+  const totalFrames = Math.max(12, Math.round(totalSec * fps));
   const containerLabel = `Cloud FFmpeg (E2B · 720p${fps} MP4)`;
 
   onProgress({
@@ -531,12 +530,22 @@ async function exportTrailerVideoViaE2bCloud(
   });
 
   let audioWavBase64: string | undefined;
-  try {
-    const durationSec = totalFrames / fps;
-    const mixed = await renderOfflineAudioMixdown(project, durationSec);
-    audioWavBase64 = encodeAudioBufferToWavBase64(mixed);
-  } catch {
-    // Cloud sandbox adds silent AAC bed if audio mixdown is unavailable on constrained devices
+  const hasNarrationOrAudio = Boolean(
+    (project.voiceVolume > 0 && (project.unifiedVoiceoverUrl || project.unifiedVoiceoverWavBase64)) ||
+      (project.musicVolume > 0 && (project.lyriaMusicUrl || project.lyriaMusicBase64))
+  );
+  if (hasNarrationOrAudio) {
+    try {
+      const mixed = await Promise.race([
+        renderOfflineAudioMixdown(project, totalSec),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 6_000)),
+      ]);
+      if (mixed) {
+        audioWavBase64 = encodeAudioBufferToWavBase64(mixed);
+      }
+    } catch {
+      // Cloud sandbox adds silent AAC bed if audio mixdown fails or times out
+    }
   }
 
   onProgress({
@@ -544,7 +553,7 @@ async function exportTrailerVideoViaE2bCloud(
     currentFrame: Math.round(totalFrames * 0.45),
     totalFrames,
     percent: 48,
-    containerLabel: 'Rendering 720p MP4 in E2B Cloud Sandbox (0% phone RAM)...',
+    containerLabel: `Rendering ${totalSec.toFixed(1)}s 720p MP4 in E2B Cloud Sandbox...`,
   });
 
   const resp = await fetch('/api/render-cloud', {
@@ -554,14 +563,14 @@ async function exportTrailerVideoViaE2bCloud(
       width: cloudDims.width,
       height: cloudDims.height,
       fps,
-      productName: project.brand.productName || 'PulseCut Studio',
+      productName: project.brand.productName || 'PulseCut',
       domain: project.brand.publicDomain || project.brand.url || '',
       audioWavBase64,
       returnUrl: true,
       scenes: project.scenes.map((sc) => ({
         headline: sc.kineticText?.headline || sc.displayText || '',
         subtitle: sc.kineticText?.sublabel || sc.narrationLine || '',
-        durationSec: Math.max(1.2, Math.min(10, sc.durationSec ?? 2.5)),
+        durationSec: Math.max(0.5, Math.min(30, sc.durationSec ?? 2.0)),
         bgHex: project.brand.backgroundHex || '#111618',
         accentHex: project.brand.accentHex || '#F4835B',
         textHex: '#E6EDE8',

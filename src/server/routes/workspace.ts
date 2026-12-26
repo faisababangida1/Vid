@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { workspaceToBrandProfile } from '../../engine/workspaceStore';
-import { NGURU_WORKSPACE_PRESET } from '../../presets/nguruPreset';
+import { BLANK_WORKSPACE } from '../../presets/blankPreset';
 import type { CompanyWorkspace } from '../../types/trailer';
 import {
   normalizeWorkspaceRecord,
@@ -39,12 +39,12 @@ export function createWorkspaceRouter(): Router {
           updatedAt: new Date().toISOString(),
         },
         {
-          ...NGURU_WORKSPACE_PRESET,
-          companyName: incoming.companyName || 'New Company',
-          productName: incoming.productName || 'New Product',
+          ...BLANK_WORKSPACE,
+          companyName: incoming.companyName || '',
+          productName: incoming.productName || '',
           spokenPronunciation: incoming.spokenPronunciation || '',
-          domain: incoming.domain || 'example.com',
-          url: incoming.url || 'https://example.com',
+          domain: incoming.domain || '',
+          url: incoming.url || '',
           logoUrl: '',
           cleanedLogoDataUrl: undefined,
           taggedUIScreenshots: [],

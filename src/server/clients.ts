@@ -191,6 +191,62 @@ export async function generateStructuredFlashLite(options: {
   throw lastErr instanceof Error ? lastErr : new Error('Gemini generation request failed.');
 }
 
+export interface DirectorChatHistoryTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+/**
+ * Live conversational Creative Director helper powered by `gemini-3.5-flash-lite`
+ * via the `@google/genai` Interactions API (`store: false`, `thinking_level: "minimal"`).
+ * Includes prior chat history and active Brand Vault context so greetings, questions,
+ * brainstorming, and voice switches get natural, context-aware replies.
+ */
+export async function generateConversationalDirectorReply(options: {
+  systemInstruction: string;
+  message: string;
+  history?: DirectorChatHistoryTurn[];
+}): Promise<{ reply: string; modelUsed: string }> {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+
+  const recentHistory = Array.isArray(options.history)
+    ? options.history
+        .filter((t) => t && typeof t.text === 'string' && t.text.trim().length > 0)
+        .slice(-12)
+    : [];
+
+  const transcriptLines = recentHistory.map(
+    (turn) => `${turn.role === 'assistant' ? 'Director' : 'User'}: ${turn.text.trim().slice(0, 600)}`
+  );
+  const inputPrompt =
+    transcriptLines.length > 0
+      ? `RECENT CONVERSATION:\n${transcriptLines.join('\n')}\n\nLATEST USER MESSAGE:\n${options.message.trim().slice(0, 1400)}`
+      : options.message.trim().slice(0, 1400);
+
+  const interaction = await ai.interactions.create({
+    model: PRIMARY_DIRECTOR_MODEL,
+    input: inputPrompt,
+    system_instruction: options.systemInstruction,
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    store: false,
+  });
+
+  const reply = (interaction.output_text || '').trim();
+  if (!reply) {
+    throw new Error('Gemini returned an empty conversational reply.');
+  }
+
+  return {
+    reply,
+    modelUsed: PRIMARY_DIRECTOR_MODEL,
+  };
+}
+
 export interface V1BetaInteractionResponse {
   ok: boolean;
   status: number;

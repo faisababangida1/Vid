@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Mic,
   MicOff,
   Send,
@@ -24,6 +26,14 @@ import type {
   TargetDurationSec,
   VisualDirectionMode,
 } from '../types/trailer';
+import {
+  DIRECTOR_VOICE_PRESETS,
+  getDirectorVoicePreset,
+  loadSavedDirectorVoice,
+  normalizeDirectorVoiceId,
+  saveDirectorVoice,
+  type DirectorVoiceId,
+} from '../utils/directorVoices';
 import {
   describeMicPermissionError,
   installMobileAudioUnlockListener,
@@ -67,8 +77,17 @@ interface VoiceDirectorHomeProps {
   visualDirection: VisualDirectionMode;
   externalDraftPrompt?: string;
   onClearExternalDraft?: () => void;
+  onApplyCompiledTimeline?: (
+    prompt: string,
+    scenes: DirectorScene[],
+    plan?: InferredDirectorPlan
+  ) => void;
   onApplyDirectorPatches: (patches: SparseScenePatch[], summary: string) => void;
-  onStartBackgroundJob: (prompt: string, plan?: InferredDirectorPlan) => void;
+  onStartBackgroundJob: (
+    prompt: string,
+    plan?: InferredDirectorPlan,
+    overrideHeadlines?: string[]
+  ) => void;
   onRecordTasteLesson: (polarity: 'M+' | 'M-', lesson: string) => Promise<boolean>;
 }
 
@@ -84,6 +103,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
   visualDirection,
   externalDraftPrompt,
   onClearExternalDraft,
+  onApplyCompiledTimeline,
   onApplyDirectorPatches,
   onStartBackgroundJob,
   onRecordTasteLesson,
@@ -92,10 +112,16 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
   const [draft, setDraft] = useState('');
   const [avatarState, setAvatarState] = useState<VoiceAvatarState>('idle');
   const [speakReplies, setSpeakReplies] = useState(true);
+  const [selectedVoice, setSelectedVoice] = useState<DirectorVoiceId>(() =>
+    loadSavedDirectorVoice()
+  );
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const [ttsError, setTtsError] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [lastVoiceProvider, setLastVoiceProvider] = useState<string | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const voiceMenuRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const lastProductIdRef = useRef(activeProduct.id);
 
@@ -108,15 +134,29 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
     };
   }, []);
 
+  // Close 4-voice selector popover when clicking outside
+  useEffect(() => {
+    if (!voiceMenuOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (voiceMenuRef.current && !voiceMenuRef.current.contains(ev.target as Node)) {
+        setVoiceMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [voiceMenuOpen]);
+
   // Reset cleanly on isolated Brand Vault product switch
   useEffect(() => {
     if (lastProductIdRef.current !== activeProduct.id) {
       lastProductIdRef.current = activeProduct.id;
+      const label = activeProduct.name.trim() || 'your studio';
+      const domainNote = activeProduct.domain.trim() ? ` (${activeProduct.domain.trim()})` : '';
       setTurns([
         {
           id: `vault-switch-${Date.now()}`,
           role: 'assistant',
-          text: `Switched context to ${activeCompany.name} · ${activeProduct.name} (${activeProduct.domain}). ${activeMemoryCount} isolated product taste rules loaded.`,
+          text: `Switched context to ${activeCompany.name.trim() || 'Workspace'} · ${label}${domainNote}. ${activeMemoryCount} isolated taste rule${activeMemoryCount === 1 ? '' : 's'} loaded.`,
         },
       ]);
     }
@@ -126,15 +166,27 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [turns]);
 
+  const handleSelectVoicePreset = useCallback((nextVoice: DirectorVoiceId) => {
+    setSelectedVoice(nextVoice);
+    saveDirectorVoice(nextVoice);
+    setTtsError(null);
+    setLastVoiceProvider(null);
+    setVoiceMenuOpen(false);
+  }, []);
+
   const speakDirectorReply = useCallback(
-    async (text: string) => {
+    async (text: string, voiceOverride?: DirectorVoiceId) => {
       if (!speakReplies || !text.trim()) {
         setAvatarState('idle');
         return;
       }
+      setTtsError(null);
+      const voiceToUse = voiceOverride || selectedVoice;
       await speakDirectorWithFallback(text, {
+        voice: voiceToUse,
         onStart: (provider) => {
           setAvatarState('speaking');
+          setTtsError(null);
           setLastVoiceProvider(
             provider === 'telnyx'
               ? 'Telnyx'
@@ -145,9 +197,13 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         },
         onEnd: () => setAvatarState('idle'),
         onBlocked: (note) => setVoiceNote(note),
+        onError: (errDetail) => {
+          setTtsError(errDetail);
+          setAvatarState('idle');
+        },
       });
     },
-    [speakReplies]
+    [selectedVoice, speakReplies]
   );
 
   const sendDirection = useCallback(
@@ -159,6 +215,11 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       setDraft('');
       setVoiceNote(null);
       setVoiceError(null);
+      const historyPayload = turns.slice(-12).map((t) => ({
+        role: t.role,
+        text: t.text,
+      }));
+
       setTurns((prev) => [
         ...prev,
         { id: `u-${Date.now()}`, role: 'user', text: prompt },
@@ -169,7 +230,9 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         ok?: boolean;
         action?: 'chat' | 'clarify' | 'patch_scenes' | 'compile_film';
         reply?: string;
+        switchedVoice?: DirectorVoiceId;
         patches?: SparseScenePatch[];
+        compiledScenes?: DirectorScene[];
         inferredPlan?: InferredDirectorPlan;
         audienceDiagnosis?: AudienceDiagnosis;
         suggestedMemory?: { polarity: 'M+' | 'M-'; lesson: string };
@@ -180,6 +243,8 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         body: JSON.stringify({
           message: prompt,
           productId: activeProduct.id,
+          activeVoice: selectedVoice,
+          history: historyPayload,
           scenes,
           durationSec,
           aspectRatio,
@@ -191,15 +256,33 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       const action = res.data?.action || (res.ok ? 'chat' : undefined);
       const isVideoAction = action === 'compile_film' || action === 'patch_scenes';
 
+      let effectiveVoice = selectedVoice;
+      if (res.data?.switchedVoice) {
+        effectiveVoice = normalizeDirectorVoiceId(res.data.switchedVoice);
+        setSelectedVoice(effectiveVoice);
+        saveDirectorVoice(effectiveVoice);
+        setTtsError(null);
+      }
+
       const replyText =
         res.data?.reply ||
+        res.data?.error ||
         res.error ||
-        `Got it — tell me the video you'd like to create or edit for ${activeProduct.name}.`;
+        'Could not reach the Creative Director right now. Check Live Diagnostics.';
       const plan = res.data?.inferredPlan;
+      const compiledScenes = Array.isArray(res.data?.compiledScenes)
+        ? res.data.compiledScenes
+        : [];
+      const engineLabel =
+        plan?.recommendedEngine === 'gemini_omni_flash'
+          ? 'Gemini Omni Flash'
+          : plan?.recommendedEngine === 'hybrid'
+            ? 'Hybrid (Code + Omni)'
+            : 'Code Motion + E2B FFmpeg';
 
       const inferredSummary =
         isVideoAction && plan
-          ? `${plan.targetDurationSec}s · ${plan.aspectRatio} · ${plan.dominantRenderMode.replace('_', ' ')}`
+          ? `${plan.exactDurationSec ?? plan.targetDurationSec}s · ${plan.aspectRatio} · ${engineLabel}${plan.wantsNarration ? ' · Voice' : ' · Silent'}`
           : undefined;
 
       setTurns((prev) => [
@@ -223,27 +306,38 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         onApplyDirectorPatches(res.data.patches, replyText);
         onStartBackgroundJob(prompt, plan);
       } else if (action === 'compile_film') {
-        onStartBackgroundJob(prompt, plan);
+        if (compiledScenes.length > 0) {
+          onApplyCompiledTimeline?.(prompt, compiledScenes, plan);
+        }
+        const compiledHeadlines = compiledScenes
+          .map((s) => s.displayText || s.kineticText?.headline || '')
+          .filter(Boolean);
+        onStartBackgroundJob(
+          prompt,
+          plan,
+          compiledHeadlines.length > 0 ? compiledHeadlines : undefined
+        );
       }
 
-      if (speakReplies) {
-        void speakDirectorReply(replyText);
+      if (speakReplies && res.ok && res.data?.reply) {
+        void speakDirectorReply(replyText, effectiveVoice);
       } else {
-        setAvatarState('speaking');
-        window.setTimeout(() => setAvatarState('idle'), 900);
+        setAvatarState('idle');
       }
     },
     [
       activeProduct.id,
-      activeProduct.name,
       aspectRatio,
       contentMode,
       durationSec,
+      onApplyCompiledTimeline,
       onApplyDirectorPatches,
       onStartBackgroundJob,
       scenes,
+      selectedVoice,
       speakDirectorReply,
       speakReplies,
+      turns,
       visualDirection,
     ]
   );
@@ -359,30 +453,105 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
       {/* Subtle Top Context Line */}
       <div className="w-full max-w-2xl flex items-center justify-between text-xs text-[#6E7E7B] shrink-0">
         <div className="flex items-center gap-2 min-w-0 truncate">
-          <span className="text-[#E6EDE8] font-medium truncate">{activeProduct.name}</span>
+          <span className="text-[#E6EDE8] font-medium truncate">
+            {activeProduct.name.trim() || 'Blank Slate'}
+          </span>
           <span aria-hidden="true">·</span>
-          <span className="truncate">{activeSubBrand.name}</span>
+          <span className="truncate">
+            {activeSubBrand.name.trim() || 'Your Studio'}
+          </span>
           <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span className="hidden sm:inline font-mono tabular-nums">
             {activeMemoryCount === 1 ? '1 taste rule' : `${activeMemoryCount} taste rules`}
           </span>
         </div>
 
-        <button
-          type="button"
-          data-testid="voice-replies-toggle"
-          onClick={handleToggleVoiceReplies}
-          className="h-7 px-2.5 rounded-md hover:bg-[#182023] text-[#BFC9C1] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-        >
-          {speakReplies ? (
-            <Volume2 className="w-3.5 h-3.5 text-[#FF9E6D]" />
-          ) : (
-            <VolumeX className="w-3.5 h-3.5 text-[#6E7E7B]" />
+        <div ref={voiceMenuRef} className="relative shrink-0">
+          <div className="inline-flex items-center rounded-md bg-[#182023]/80 border border-[#BFC9C1]/12">
+            <button
+              type="button"
+              data-testid="voice-replies-toggle"
+              onClick={handleToggleVoiceReplies}
+              title={
+                ttsError
+                  ? `Voice TTS Error: ${ttsError}`
+                  : speakReplies
+                    ? `Active voice: ${getDirectorVoicePreset(selectedVoice).label} (click to mute)`
+                    : 'Voice muted (click to enable)'
+              }
+              className="h-7 px-2 rounded-l-md hover:bg-[#1E282C] text-[#BFC9C1] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              {ttsError && speakReplies ? (
+                <AlertCircle className="w-3.5 h-3.5 text-[#F4835B]" />
+              ) : speakReplies ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#FF9E6D]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[#6E7E7B]" />
+              )}
+              <span>
+                {speakReplies
+                  ? `Voice · ${getDirectorVoicePreset(selectedVoice).shortLabel}${lastVoiceProvider && lastVoiceProvider !== (getDirectorVoicePreset(selectedVoice).provider === 'telnyx' ? 'Telnyx' : 'Gemini TTS') ? ` (${lastVoiceProvider})` : ''}`
+                  : 'Voice Off'}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-testid="voice-selector-trigger"
+              onClick={() => setVoiceMenuOpen((v) => !v)}
+              aria-label="Choose Director voice"
+              aria-expanded={voiceMenuOpen}
+              title={ttsError ? `Voice TTS Error: ${ttsError}` : 'Select neural voice'}
+              className="h-7 px-1.5 rounded-r-md border-l border-[#BFC9C1]/12 hover:bg-[#1E282C] text-[#BFC9C1] inline-flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          </div>
+
+          {voiceMenuOpen && (
+            <div
+              role="menu"
+              data-testid="voice-selector-menu"
+              className="absolute right-0 mt-1.5 w-64 rounded-xl bg-[#182023] border border-[#BFC9C1]/15 shadow-2xl p-1.5 z-40 space-y-1"
+            >
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E7E7B] flex items-center justify-between">
+                <span>Director Neural Voice</span>
+                <span className="font-mono text-[10px] text-[#BFC9C1]/70">4 presets</span>
+              </div>
+              {DIRECTOR_VOICE_PRESETS.map((preset) => {
+                const isActive = selectedVoice === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isActive}
+                    data-testid={`voice-option-${preset.id}`}
+                    onClick={() => handleSelectVoicePreset(preset.id)}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#111618] border border-[#F4835B]/45 text-[#E6EDE8]'
+                        : 'hover:bg-[#1E282C] text-[#BFC9C1] border border-transparent'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium truncate">{preset.label}</div>
+                      <div className="text-[10px] text-[#6E7E7B] truncate">{preset.description}</div>
+                    </div>
+                    {isActive && <Check className="w-3.5 h-3.5 text-[#FF9E6D] shrink-0" />}
+                  </button>
+                );
+              })}
+              {ttsError && (
+                <div
+                  data-testid="voice-tts-error-tooltip"
+                  className="mt-1 px-2.5 py-1.5 rounded-lg bg-[#2A1916] border border-[#F4835B]/40 text-[11px] leading-snug text-[#FFF1DC] break-words"
+                >
+                  {ttsError}
+                </div>
+              )}
+            </div>
           )}
-          <span>
-            {speakReplies ? (lastVoiceProvider ? `Voice · ${lastVoiceProvider}` : 'Voice On') : 'Voice Off'}
-          </span>
-        </button>
+        </div>
       </div>
 
       {/* Center Stage: Geometric Living AI Voice Avatar + Compact Live Transcript & Diagnosis */}
@@ -405,8 +574,9 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
               Direct your next film
             </h1>
             <p className="text-sm text-[#6E7E7B] leading-relaxed">
-              Speak naturally or type a brief for {activeProduct.name}. Your Director diagnoses
-              retention while the Producer renders concise 15–35s Reels in the background.
+              {activeProduct.name.trim()
+                ? `Speak naturally or type any brief for ${activeProduct.name.trim()}. Exact durations (from 2s tests to 120s stories) route to Code Motion, Gemini Omni Flash, or Hybrid automatically.`
+                : 'Start blank — describe any video (from a 2s title test to a realistic clip) and save your brand info anytime in the Vault.'}
             </p>
           </div>
         ) : (
@@ -529,7 +699,7 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
                       )}
                       {turn.memorySaved && (
                         <span className="font-mono text-[#FF9E6D]">
-                          Saved to {activeProduct.name} ({turn.memorySaved})
+                          Saved to {activeProduct.name.trim() || 'Your Studio'} ({turn.memorySaved})
                         </span>
                       )}
                     </div>
@@ -595,8 +765,16 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
             data-testid="director-chat-input"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Describe a video or edit for ${activeProduct.name}...`}
-            aria-label={`Describe a video or edit for ${activeProduct.name}`}
+            placeholder={
+              activeProduct.name.trim()
+                ? `Describe a video or edit for ${activeProduct.name.trim()}...`
+                : 'Describe any video (e.g., 2s title card test saying Hello)...'
+            }
+            aria-label={
+              activeProduct.name.trim()
+                ? `Describe a video or edit for ${activeProduct.name.trim()}`
+                : 'Describe a video or edit'
+            }
             className="flex-1 h-10 px-3 bg-transparent text-sm text-[#E6EDE8] placeholder:text-[#6E7E7B] focus:outline-none"
           />
           <button
@@ -614,9 +792,9 @@ export const VoiceDirectorHome: React.FC<VoiceDirectorHomeProps> = ({
         {/* Quiet 1-Line Quick Prompt Starters */}
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-[#6E7E7B]">
           {[
-            `25s vertical launch reel for ${activeProduct.name}`,
+            '2s title card test saying Hello',
+            '6s realistic sunset over ocean clip',
             'Make Scene 2 faster and zoom tighter',
-            'Photoreal 3D studio hero reveal on L4 GPU',
           ].map((example) => (
             <button
               key={example}

@@ -18,7 +18,7 @@ import {
   type VisualDirectionMode,
   type WordTimestamp,
 } from '../types/trailer';
-import { NGURU_OS_PROJECT, NGURU_WORKSPACE_PRESET } from '../presets/nguruPreset';
+import { BLANK_PROJECT, BLANK_WORKSPACE } from '../presets/blankPreset';
 import {
   brandProfileToWorkspacePatch,
   buildLiteralSafeSceneAction,
@@ -152,10 +152,10 @@ function mergeSavedBrandProfile(
   if (!saved || typeof saved !== 'object') return base;
   const cleanDom = cleanPublicDomain(
     saved.publicDomain || saved.url || base.publicDomain || base.url,
-    'nguru.org'
+    ''
   );
   const rawUrl = typeof saved.url === 'string' && saved.url.trim() ? saved.url.trim() : base.url;
-  const normalizedUrl = /os\.nguru\.org/i.test(rawUrl) ? `https://${cleanDom}` : rawUrl;
+  const normalizedUrl = rawUrl || (cleanDom ? `https://${cleanDom}` : '');
 
   return {
     ...base,
@@ -237,8 +237,8 @@ function loadInitialWorkspaces(): {
     // Fallback cleanly to default preset
   }
   return {
-    workspaces: [NGURU_WORKSPACE_PRESET],
-    activeWorkspaceId: NGURU_WORKSPACE_PRESET.id,
+    workspaces: [BLANK_WORKSPACE],
+    activeWorkspaceId: BLANK_WORKSPACE.id,
   };
 }
 
@@ -272,50 +272,31 @@ function buildInitialProjectWithSavedBrand(): TrailerProject {
     const initialWsState = loadInitialWorkspaces();
     const initialWs =
       initialWsState.workspaces.find((w) => w.id === initialWsState.activeWorkspaceId) ||
-      NGURU_WORKSPACE_PRESET;
+      BLANK_WORKSPACE;
     let mergedBrand = workspaceToBrandProfile(initialWs);
 
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(BRAND_KIT_STORAGE_KEY);
       if (raw) {
         const parsed = safeParseJson<Partial<BrandProfile>>(raw);
-        if (parsed.ok && parsed.data && initialWs.id === NGURU_WORKSPACE_PRESET.id) {
+        if (parsed.ok && parsed.data) {
           mergedBrand = mergeSavedBrandProfile(mergedBrand, parsed.data);
         }
       }
     }
 
-    const baseScenes = buildMicroCutTimelineForSettings(initialWs, {
-      targetDurationSec: NGURU_OS_PROJECT.targetDurationSec,
-      contentMode: NGURU_OS_PROJECT.contentMode,
-      narrativeScope: NGURU_OS_PROJECT.narrativeScope,
-      hookFramework: NGURU_OS_PROJECT.hookFramework,
-      visualDirection: NGURU_OS_PROJECT.visualDirection,
-      organicCommentKeyword: initialWs.defaultCTAs.commentKeyword,
-    });
-    const restyled = applyVisualDirectionToScenes(
-      baseScenes,
-      NGURU_OS_PROJECT.visualDirection,
-      mergedBrand,
-      NGURU_OS_PROJECT.format.bpm
-    );
-    const audit = runGeometryAndCausalityGate(
-      restyled,
-      mergedBrand,
-      NGURU_OS_PROJECT.format.aspectRatio,
-      NGURU_OS_PROJECT.format.bpm
-    );
+    // Blank slate: never seed hardcoded Nguru OS or demo scenes on startup.
     return {
-      ...NGURU_OS_PROJECT,
+      ...BLANK_PROJECT,
       activeWorkspaceId: initialWs.id,
       organicCommentKeyword: initialWs.defaultCTAs.commentKeyword,
-      brand: audit.adjustedBrand,
-      creativePrompt: audit.adjustedBrand.deepContext || NGURU_OS_PROJECT.creativePrompt,
-      scenes: audit.scenes,
-      geometryAuditSummary: audit.summary,
+      brand: mergedBrand,
+      creativePrompt: '',
+      scenes: [],
+      geometryAuditSummary: undefined,
     };
   } catch {
-    return NGURU_OS_PROJECT;
+    return BLANK_PROJECT;
   }
 }
 
@@ -359,7 +340,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     () =>
       workspaces.find((w) => w.id === activeWorkspaceId) ||
       workspaces[0] ||
-      NGURU_WORKSPACE_PRESET,
+      BLANK_WORKSPACE,
     [workspaces, activeWorkspaceId]
   );
 
@@ -624,22 +605,11 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
       persistBrandToLocalStorage(brand);
 
       setProject((prev) => {
-        const nextScenes = clearMedia
-          ? buildMicroCutTimelineForSettings(ws, {
-              targetDurationSec: prev.targetDurationSec,
-              contentMode: prev.contentMode,
-              narrativeScope: prev.narrativeScope,
-              hookFramework: prev.hookFramework,
-              visualDirection: prev.visualDirection,
-              organicCommentKeyword: ws.defaultCTAs.commentKeyword,
-            })
-          : prev.scenes;
-        const restyled = applyVisualDirectionToScenes(
-          nextScenes,
-          prev.visualDirection,
-          brand,
-          prev.format.bpm
-        );
+        const nextScenes = clearMedia ? [] : prev.scenes;
+        const restyled =
+          nextScenes.length > 0
+            ? applyVisualDirectionToScenes(nextScenes, prev.visualDirection, brand, prev.format.bpm)
+            : [];
         const audit = runGeometryAndCausalityGate(
           restyled,
           brand,
@@ -1302,7 +1272,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
         handleUpdateProject((prev) => {
           const cleanDom = cleanPublicDomain(
             extracted.url || url || prev.brand.publicDomain || prev.brand.url,
-            'nguru.org'
+            ''
           );
           const updatedBrand: BrandProfile = {
             ...prev.brand,
@@ -1395,45 +1365,72 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
       unifiedDurationSec?: number;
       voQuotaNotice: string | null;
     }> => {
+      const hasSpokenLines = targetProj.scenes.some((s) =>
+        Boolean((s.spokenText || s.narrationLine || '').trim())
+      );
+      if (!hasSpokenLines || targetProj.voiceVolume <= 0) {
+        return {
+          scenes: targetProj.scenes,
+          voQuotaNotice: null,
+        };
+      }
+
       const vibeCfg = VOICE_VIBE_CONFIG[targetProj.voiceVibe];
+      const timeoutCtrl = new AbortController();
+      const timeoutId = setTimeout(() => timeoutCtrl.abort(), 15_000);
       try {
-        const voRes = await safeFetchJson<{
-          quotaFallback?: boolean;
-          notice?: string;
-          unifiedAudioUrl?: string;
-          unifiedWavBase64?: string;
-          unifiedDurationSec?: number;
-          sceneTimings?: Array<{
-            sceneId: string;
-            startTimeSec: number;
-            durationSec: number;
-            jCutLeadMs: number;
-            wordTimings: WordTimestamp[];
-          }>;
-        }>('/api/voice-sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            voiceName: vibeCfg.voiceName,
-            voiceVibe: targetProj.voiceVibe,
-            voiceEngine: targetProj.voiceEngine,
-            styleInstruction: vibeCfg.styleInstruction,
-            targetDurationSec: targetProj.targetDurationSec,
-            productName: targetProj.brand.productName,
-            spokenPronunciation: targetProj.brand.spokenPronunciation || '',
-            publicDomain: cleanPublicDomain(
-              targetProj.brand.publicDomain || targetProj.brand.url,
-              'example.com'
-            ),
-            scenes: targetProj.scenes.map((s) => ({
-              id: s.id,
-              durationSec: s.durationSec,
-              narrationLine: s.narrationLine,
-              displayText: s.displayText || s.narrationLine,
-              spokenText: s.spokenText || s.narrationLine,
-            })),
+        const voRes = await Promise.race([
+          safeFetchJson<{
+            quotaFallback?: boolean;
+            notice?: string;
+            unifiedAudioUrl?: string;
+            unifiedWavBase64?: string;
+            unifiedDurationSec?: number;
+            sceneTimings?: Array<{
+              sceneId: string;
+              startTimeSec: number;
+              durationSec: number;
+              jCutLeadMs: number;
+              wordTimings: WordTimestamp[];
+            }>;
+          }>('/api/voice-sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: timeoutCtrl.signal,
+            body: JSON.stringify({
+              voiceName: vibeCfg.voiceName,
+              voiceVibe: targetProj.voiceVibe,
+              voiceEngine: targetProj.voiceEngine,
+              styleInstruction: vibeCfg.styleInstruction,
+              targetDurationSec: targetProj.targetDurationSec,
+              productName: targetProj.brand.productName,
+              spokenPronunciation: targetProj.brand.spokenPronunciation || '',
+              publicDomain: cleanPublicDomain(
+                targetProj.brand.publicDomain || targetProj.brand.url,
+                ''
+              ),
+              scenes: targetProj.scenes.map((s) => ({
+                id: s.id,
+                durationSec: s.durationSec,
+                narrationLine: s.narrationLine,
+                displayText: s.displayText || s.narrationLine,
+                spokenText: s.spokenText || s.narrationLine,
+              })),
+            }),
           }),
-        });
+          new Promise<{ ok: false; status: number; data: null; error: string }>((resolve) =>
+            setTimeout(
+              () =>
+                resolve({
+                  ok: false,
+                  status: 408,
+                  data: null,
+                  error: 'Narrator TTS timed out after 15s — continuing export without waiting.',
+                }),
+              15_000
+            )
+          ),
+        ]);
         const voData = voRes.data;
 
         if (
@@ -1476,33 +1473,23 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
           };
         }
 
+        // Preserve exact scene durations on timeout or fallback so a 2s clip stays 2s!
         const notice =
           voData?.notice ||
-          'Voiceover quota reached (429) · Auto-timed scenes to 2.4 words/sec with active kinetic word sync.';
-        let cursorSec = 0;
-        const estimatedScenes = targetProj.scenes.map((s, idx) => {
-          const est = estimateReadingWordTimings(s.narrationLine, cursorSec, 2.4);
-          const next = {
-            ...s,
-            startTimeSec: Number(cursorSec.toFixed(3)),
-            durationSec: est.durationSec,
-            jCutLeadMs: idx === 0 ? 0 : 180,
-            wordTimings: est.wordTimings,
-          };
-          cursorSec += est.durationSec;
-          return next;
-        });
-
+          voRes.error ||
+          'Narrator TTS unavailable · Proceeding directly to render with your exact scene timing.';
         return {
-          scenes: estimatedScenes,
+          scenes: targetProj.scenes,
           voQuotaNotice: notice,
         };
       } catch {
         return {
           scenes: targetProj.scenes,
           voQuotaNotice:
-            'Voiceover unavailable · Auto-timed scenes to 2.4 words/sec with active kinetic word sync.',
+            'Narrator TTS timed out or failed · Proceeding directly to render with your exact scene timing.',
         };
+      } finally {
+        clearTimeout(timeoutId);
       }
     },
     []
@@ -2497,8 +2484,17 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
         exportId: freshExportId,
       };
 
-      // 2. Guarantee Voiceover Delivery: auto-generate unified voiceover if user hasn't clicked Auto-Produce yet
+      // 2. Optional Voiceover (strict 15s timeout, skipped entirely when no narration is requested)
+      const explicitSilence =
+        /\b(no\s+voice|no\s+narration|no\s+tts|without\s+voice|silent|muted|text\s+only)\b/i.test(
+          exportProject.creativePrompt || ''
+        );
+      const hasNarrationLines = exportProject.scenes.some((s) =>
+        Boolean((s.spokenText || s.narrationLine || '').trim())
+      );
       if (
+        !explicitSilence &&
+        hasNarrationLines &&
         exportProject.voiceVolume > 0 &&
         !exportProject.unifiedVoiceoverUrl &&
         !exportProject.unifiedVoiceoverWavBase64
@@ -2512,8 +2508,8 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
           phase: 'mixing_audio',
           currentFrame: 0,
           totalFrames: totalExpectedFrames,
-          percent: 2,
-          containerLabel: 'Synthesizing unified narrator voiceover...',
+          percent: 4,
+          containerLabel: 'Synthesizing narrator voiceover (15s max)...',
         });
 
         const voResult = await synthesizeVoiceoverForProject(exportProject);
@@ -2534,6 +2530,11 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
             voQuotaNotice: null,
           };
           setProject(exportProject);
+        } else if (voResult.voQuotaNotice) {
+          exportProject = {
+            ...exportProject,
+            voQuotaNotice: voResult.voQuotaNotice,
+          };
         }
       }
 
@@ -2761,6 +2762,44 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     [handleUpdateProject, handleAutoProduce, activeWorkspace.audienceProfile]
   );
 
+  const handleApplyCompiledTimeline = useCallback(
+    (prompt: string, compiledScenes: DirectorScene[], plan?: InferredDirectorPlan) => {
+      if (!Array.isArray(compiledScenes) || compiledScenes.length === 0) return;
+      setIsPlaying(false);
+      const nextAspect = plan?.aspectRatio || project.format.aspectRatio;
+      const nextVisualDir = plan?.visualDirection || project.visualDirection;
+      const nextContentMode = plan?.contentMode || project.contentMode;
+      const nextTargetDuration = plan?.targetDurationSec || project.targetDurationSec;
+      const wantsNarration =
+        plan?.wantsNarration ?? compiledScenes.some((s) => Boolean(s.narrationLine?.trim()));
+      const normalized = recalculateSceneStartBeats(compiledScenes, project.format.bpm);
+      setProject((prev) => ({
+        ...prev,
+        creativePrompt: prompt,
+        contentMode: nextContentMode,
+        targetDurationSec: nextTargetDuration,
+        visualDirection: nextVisualDir,
+        voiceVolume: wantsNarration ? (prev.voiceVolume > 0 ? prev.voiceVolume : 1.0) : 0,
+        unifiedVoiceoverUrl: undefined,
+        unifiedVoiceoverWavBase64: undefined,
+        format: {
+          ...prev.format,
+          aspectRatio: nextAspect,
+        },
+        scenes: annotateTimelineRenderModes(normalized),
+      }));
+      setSelectedSceneIndex(0);
+      setCurrentFrame(0);
+    },
+    [
+      project.contentMode,
+      project.format.aspectRatio,
+      project.format.bpm,
+      project.targetDurationSec,
+      project.visualDirection,
+    ]
+  );
+
   return {
     workspaces,
     activeWorkspace,
@@ -2854,6 +2893,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
     syncActiveWorkspaceFromVault,
     applySparseDirectorPatches,
     applyInferredPlanAndProduce,
+    handleApplyCompiledTimeline,
   };
 }
 

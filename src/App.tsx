@@ -160,13 +160,14 @@ export default function App() {
   const startBackgroundJob = useCallback(
     async (
       prompt: string,
-      explicitModeOrPlan?: StudioWorkspaceMode | InferredDirectorPlan
+      explicitModeOrPlan?: StudioWorkspaceMode | InferredDirectorPlan,
+      overrideHeadlines?: string[]
     ) => {
       bgEsRef.current?.close();
       bgEsRef.current = null;
 
       let targetMode: StudioWorkspaceMode = studioMode;
-      let targetDuration = studio.project.targetDurationSec;
+      let targetDuration: number = studio.project.targetDurationSec;
       let targetAspect = studio.project.format.aspectRatio;
       let targetContentMode = studio.project.contentMode;
       let targetVisualDir = studio.project.visualDirection;
@@ -174,28 +175,21 @@ export default function App() {
       if (typeof explicitModeOrPlan === 'string') {
         targetMode = explicitModeOrPlan;
       } else if (explicitModeOrPlan && typeof explicitModeOrPlan === 'object') {
-        targetDuration = explicitModeOrPlan.targetDurationSec;
+        targetDuration = explicitModeOrPlan.exactDurationSec ?? explicitModeOrPlan.targetDurationSec;
         targetAspect = explicitModeOrPlan.aspectRatio;
         targetContentMode = explicitModeOrPlan.contentMode;
         targetVisualDir = explicitModeOrPlan.visualDirection;
-
-        // Sync lightweight timeline settings cleanly without blocking chat
-        if (explicitModeOrPlan.targetDurationSec !== studio.project.targetDurationSec) {
-          studio.handleChangeDuration(explicitModeOrPlan.targetDurationSec);
-        }
-        if (explicitModeOrPlan.contentMode !== studio.project.contentMode) {
-          studio.handleChangeContentMode(explicitModeOrPlan.contentMode);
-        }
-        if (explicitModeOrPlan.visualDirection !== studio.project.visualDirection) {
-          studio.handleSelectVisualDirection(explicitModeOrPlan.visualDirection);
-        }
       }
 
-      const headlines = studio.project.scenes
-        .slice(0, 6)
-        .map((s) => s.displayText || s.kineticText.headline)
-        .filter(Boolean);
+      const headlines =
+        Array.isArray(overrideHeadlines) && overrideHeadlines.length > 0
+          ? overrideHeadlines.slice(0, 6)
+          : studio.project.scenes
+              .slice(0, 6)
+              .map((s) => s.displayText || s.kineticText.headline)
+              .filter(Boolean);
 
+      const safeProductLabel = brandVault.activeProduct.name.trim() || 'PulseCut Video';
       const provisionalId = `pending-${Date.now()}`;
       setActiveBgJob({
         jobId: provisionalId,
@@ -203,8 +197,8 @@ export default function App() {
         stage: 'Planning',
         percent: 8,
         message: 'Queuing background render pipeline...',
-        sceneHeadline: headlines[0] || `${brandVault.activeProduct.name} Opening Beat`,
-        productName: brandVault.activeProduct.name,
+        sceneHeadline: headlines[0] || `${safeProductLabel} Opening Beat`,
+        productName: safeProductLabel,
         accentHex: studio.project.brand.primaryHex || '#F4835B',
         aspectRatio: targetAspect,
         durationSec: targetDuration,
@@ -262,7 +256,7 @@ export default function App() {
             message: parsed.message,
             sceneHeadline: parsed.sceneHeadline || prev?.sceneHeadline,
             sceneIndex: parsed.sceneIndex ?? prev?.sceneIndex,
-            productName: brandVault.activeProduct.name,
+            productName: brandVault.activeProduct.name.trim() || 'PulseCut Video',
             accentHex: studio.project.brand.primaryHex || '#F4835B',
             aspectRatio: targetAspect,
             durationSec: targetDuration,
@@ -381,8 +375,11 @@ export default function App() {
             visualDirection={studio.project.visualDirection}
             externalDraftPrompt={externalDraftPrompt}
             onClearExternalDraft={() => setExternalDraftPrompt('')}
+            onApplyCompiledTimeline={studio.handleApplyCompiledTimeline}
             onApplyDirectorPatches={studio.applySparseDirectorPatches}
-            onStartBackgroundJob={(prompt, plan) => void startBackgroundJob(prompt, plan)}
+            onStartBackgroundJob={(prompt, plan, overrideHeadlines) =>
+              void startBackgroundJob(prompt, plan, overrideHeadlines)
+            }
             onRecordTasteLesson={(polarity, lesson) =>
               brandVault.recordTasteLesson(polarity, lesson, 'director_feedback')
             }
@@ -467,10 +464,17 @@ export default function App() {
             <div className="px-4 sm:px-5 py-3 bg-[#182023] border-b border-[#BFC9C1]/10 flex items-center justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <h2 className="font-display text-sm sm:text-base font-semibold text-[#E6EDE8] truncate">
-                  {brandVault.activeProduct.name} · Preview Theater
+                  {brandVault.activeProduct.name.trim() || 'Your Studio'} · Preview Theater
                 </h2>
                 <p className="text-[11px] text-[#6E7E7B] truncate">
-                  {studio.project.format.aspectRatio} · {studio.project.targetDurationSec}s
+                  {studio.project.format.aspectRatio} ·{' '}
+                  {studio.project.scenes.length > 0
+                    ? `${Number(
+                        studio.project.scenes
+                          .reduce((acc, s) => acc + (s.durationSec || 0), 0)
+                          .toFixed(1)
+                      )}s`
+                    : `${studio.project.targetDurationSec}s`}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
