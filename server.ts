@@ -209,9 +209,14 @@ async function startLocalServer() {
 
   if (!process.env.VERCEL) {
     const port = Number(process.env.PORT) || (isProd ? 8080 : 3000);
-    app.listen(port, '0.0.0.0', () => {
+    const server = app.listen(port, '0.0.0.0', () => {
       console.log(`PulseCut Studio Hybrid Cinema server listening on http://0.0.0.0:${port}`);
     });
+    const shutdown = () => {
+      server.close(() => process.exit(0));
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
   }
 }
 

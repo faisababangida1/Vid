@@ -23,13 +23,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate deployment secrets
+      - name: Validate and sanitize deployment secrets
+        id: validate_env
         shell: bash
         env:
           YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
           APP_ENV: ${{ secrets.APP_ENV }}
+          YANDEX_S3_BUCKET: ${{ env.YANDEX_S3_BUCKET }}
         run: |
           node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+
             const saRaw = process.env.YC_SA_JSON_CREDENTIALS || "";
             if (!saRaw.trim()) {
               console.error("Missing required secret: YC_SA_JSON_CREDENTIALS");
@@ -39,6 +44,16 @@ jobs:
               const parsed = JSON.parse(saRaw);
               if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
                 throw new Error("not an object");
+              }
+              const missingSaFields = ["id", "service_account_id", "private_key"].filter(
+                (field) => typeof parsed[field] !== "string" || !parsed[field].trim()
+              );
+              if (missingSaFields.length > 0) {
+                console.error(
+                  "Invalid YC_SA_JSON_CREDENTIALS authorized key JSON; missing fields: " +
+                    missingSaFields.join(", ")
+                );
+                process.exit(1);
               }
             } catch {
               console.error("Invalid JSON in secret: YC_SA_JSON_CREDENTIALS");
@@ -63,7 +78,25 @@ jobs:
               process.exit(1);
             }
 
-            const present = new Set();
+            const unwrapQuotes = (raw) => {
+              const v = raw.trim();
+              if (
+                v.length >= 2 &&
+                ((v.startsWith("\"") && v.endsWith("\"")) ||
+                  (v.startsWith("\x27") && v.endsWith("\x27")))
+              ) {
+                return v.slice(1, -1).trim();
+              }
+              return v;
+            };
+
+            // Reserved by Yandex Cloud Serverless Containers (injected automatically by the runtime)
+            const reservedKeys = new Set(["PORT"]);
+            const envMap = new Map([
+              ["NODE_ENV", "production"],
+              ["YANDEX_S3_BUCKET", process.env.YANDEX_S3_BUCKET || "nguru-pulsecut-2026"],
+            ]);
+
             for (const line of appEnvRaw.split(/\r?\n/)) {
               const trimmed = line.trim();
               if (!trimmed || trimmed.startsWith("#")) continue;
@@ -71,16 +104,51 @@ jobs:
               const eqIdx = cleaned.indexOf("=");
               if (eqIdx <= 0) continue;
               const key = cleaned.slice(0, eqIdx).trim();
-              const val = cleaned.slice(eqIdx + 1).trim();
-              if (key && val) present.add(key);
+              const val = unwrapQuotes(cleaned.slice(eqIdx + 1));
+              if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || !val || reservedKeys.has(key)) {
+                continue;
+              }
+              envMap.set(key, val);
             }
 
-            const missing = requiredKeys.filter((k) => !present.has(k));
+            // Always enforce NODE_ENV=production and non-empty YANDEX_S3_BUCKET
+            envMap.set("NODE_ENV", "production");
+            if (!envMap.get("YANDEX_S3_BUCKET")) {
+              envMap.set("YANDEX_S3_BUCKET", "nguru-pulsecut-2026");
+            }
+
+            const missing = requiredKeys.filter((k) => !envMap.get(k));
             if (missing.length > 0) {
               console.error("Missing or empty keys in APP_ENV: " + missing.join(", "));
               process.exit(1);
             }
-            console.log("Pre-deploy validation passed: YC_SA_JSON_CREDENTIALS is valid JSON and all 8 APP_ENV keys are present.");
+
+            // Mask every secret value before passing sanitized KEY=VALUE lines to the deploy step
+            const publicKeys = new Set(["NODE_ENV", "YANDEX_S3_BUCKET"]);
+            for (const [k, v] of envMap.entries()) {
+              if (!publicKeys.has(k) && v.length >= 4) {
+                process.stdout.write(`::add-mask::${v}\n`);
+              }
+            }
+
+            const sanitizedLines = Array.from(envMap.entries())
+              .map(([k, v]) => `${k}=${v}`)
+              .join("\n");
+
+            if (process.env.GITHUB_OUTPUT) {
+              const delimiter = "YC_ENV_" + crypto.randomBytes(12).toString("hex");
+              fs.appendFileSync(
+                process.env.GITHUB_OUTPUT,
+                `revision_env<<${delimiter}\n${sanitizedLines}\n${delimiter}\n`,
+                "utf8"
+              );
+            }
+
+            console.log(
+              "Pre-deploy validation passed: YC_SA_JSON_CREDENTIALS is valid and " +
+                envMap.size +
+                " sanitized environment variables are ready for Yandex Serverless Containers."
+            );
           '
 
       - name: Checkout repository
@@ -117,7 +185,8 @@ jobs:
           yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
           folder-id: ${{ env.YC_FOLDER_ID }}
           container-name: ${{ env.CONTAINER_NAME }}
-          public: true
+          # Note: `public` is intentionally omitted because pulsecut-studio is already public
+          # and setting `public` calls setAccessBindings (requiring serverless-containers.admin).
           revision-image-url: ${{ env.IMAGE_REPO }}:${{ github.sha }}
           revision-service-account-id: ${{ env.YC_SERVICE_ACCOUNT_ID }}
           revision-cores: 2
@@ -125,7 +194,4 @@ jobs:
           revision-core-fraction: 100
           revision-concurrency: 8
           revision-execution-timeout: 300
-          revision-environment: |
-            NODE_ENV=production
-            YANDEX_S3_BUCKET=${{ env.YANDEX_S3_BUCKET }}
-            ${{ secrets.APP_ENV }}
+          revision-env: ${{ steps.validate_env.outputs.revision_env }}

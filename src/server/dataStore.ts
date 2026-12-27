@@ -17,11 +17,15 @@ import { normalizeHex } from './clients';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const SOURCE_DATA_DIR = path.resolve(__dirname, '..', '..', 'data');
+const cwdDataDir = path.resolve(process.cwd(), 'data');
+export const SOURCE_DATA_DIR = fs.existsSync(cwdDataDir)
+  ? cwdDataDir
+  : path.resolve(__dirname, '..', '..', 'data');
 export const VERCEL_TMP_ROOT = '/tmp/pulsecut';
-export const BRAND_DATA_DIR = process.env.VERCEL
-  ? path.join(VERCEL_TMP_ROOT, 'data')
-  : SOURCE_DATA_DIR;
+export const BRAND_DATA_DIR =
+  process.env.VERCEL || process.env.NODE_ENV === 'production'
+    ? path.join(VERCEL_TMP_ROOT, 'data')
+    : SOURCE_DATA_DIR;
 export const BRAND_ASSETS_DIR = path.resolve(BRAND_DATA_DIR, 'brand-assets');
 export const BRAND_KIT_FILE = path.resolve(BRAND_DATA_DIR, 'brand-kit.json');
 export const BRAND_KIT_EXAMPLE_FILE = path.resolve(SOURCE_DATA_DIR, 'brand-kit.example.json');

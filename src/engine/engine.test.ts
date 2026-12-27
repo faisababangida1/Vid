@@ -1508,29 +1508,37 @@ test('Yandex Cloud Serverless Containers: presigned S3 offload, production serve
     path.resolve(process.cwd(), '.github/workflows/deploy-yandex.yml'),
     'utf8'
   );
-  assert.ok(workflow.includes('cr.yandex'));
+  assert.ok(workflow.includes('cr.yandex/crpl29tvqg8ruhff0ua4/pulsecut-studio'));
+  assert.ok(workflow.includes('provenance: false'));
+  assert.ok(workflow.includes('sbom: false'));
+  assert.ok(workflow.includes('platforms: linux/amd64'));
   assert.ok(workflow.includes('yc-actions/yc-sls-container-deploy@v5'));
   assert.ok(workflow.includes('pulsecut-studio'));
+  assert.ok(workflow.includes('YC_FOLDER_ID: b1gbs04bam56ocqj87g2'));
+  assert.ok(workflow.includes('YC_REGISTRY_ID: crpl29tvqg8ruhff0ua4'));
+  assert.ok(workflow.includes('YC_SERVICE_ACCOUNT_ID: ajej5628guutsd3t8fos'));
+  assert.ok(workflow.includes('YANDEX_S3_BUCKET: nguru-pulsecut-2026'));
   assert.ok(workflow.includes('revision-cores: 2'));
   assert.ok(workflow.includes('revision-memory: 2Gb'));
   assert.ok(workflow.includes('revision-execution-timeout: 300'));
-  assert.ok(workflow.includes('public: true'));
-  for (const secretName of [
-    'GEMINI_API_KEY',
-    'YANDEX_DATABASE_URL',
-    'YANDEX_S3_BUCKET',
-    'YANDEX_S3_ACCESS_KEY_ID',
-    'YANDEX_S3_SECRET_ACCESS_KEY',
-    'VOYAGE_API_KEY',
-    'E2B_API_KEY',
-    'NIMBLE_API_KEY',
-    'TELNYX_API_KEY',
-  ]) {
-    assert.ok(
-      workflow.includes(`${secretName}=\${{ secrets.${secretName} }}`),
-      `Workflow missing GitHub secret mapping for ${secretName}`
-    );
-  }
+  assert.ok(
+    workflow.includes('revision-env: ${{ steps.validate_env.outputs.revision_env }}'),
+    'yc-sls-container-deploy@v5 requires revision-env (not revision-environment)'
+  );
+  assert.equal(
+    /^\s*revision-environment\s*:/m.test(workflow),
+    false,
+    'Workflow must not pass invalid input revision-environment'
+  );
+  assert.equal(
+    /^\s*public\s*:/m.test(workflow),
+    false,
+    'Workflow must omit public input so serverless-containers.editor never calls setAccessBindings'
+  );
+  const referencedSecrets = [
+    ...new Set([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1])),
+  ].sort();
+  assert.deepEqual(referencedSecrets, ['APP_ENV', 'YC_SA_JSON_CREDENTIALS']);
 
   const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
   assert.ok(serverSrc.includes("const isProd = process.env.NODE_ENV === 'production'"));
