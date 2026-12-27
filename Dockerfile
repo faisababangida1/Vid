@@ -8,7 +8,11 @@ RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm inst
 
 COPY . .
 
-RUN npm run build && npm run build:server
+RUN npm run build \
+  && npm run build:server \
+  && mkdir -p /app/data \
+  && npm prune --omit=dev \
+  && npm cache clean --force
 
 # Stage 2: Minimal production runtime with Node 22-slim + FFmpeg
 FROM node:22-slim AS runner
@@ -22,10 +26,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8080
 
-COPY package.json package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund; else npm install --omit=dev --no-audit --no-fund; fi \
-  && npm cache clean --force
-
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 COPY --from=builder /app/data ./data
