@@ -11,7 +11,11 @@ permissions:
 
 env:
   CONTAINER_NAME: pulsecut-studio
-  IMAGE_REPO: cr.yandex/${{ secrets.YC_REGISTRY_ID }}/pulsecut-studio
+  YC_FOLDER_ID: b1gbs04bam56ocqj87g2
+  YC_REGISTRY_ID: crpl29tvqg8ruhff0ua4
+  YC_SERVICE_ACCOUNT_ID: ajej5628guutsd3t8fos
+  YANDEX_S3_BUCKET: nguru-pulsecut-2026
+  IMAGE_REPO: cr.yandex/crpl29tvqg8ruhff0ua4/pulsecut-studio
 
 jobs:
   build-and-deploy:
@@ -19,6 +23,66 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate deployment secrets
+        shell: bash
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          APP_ENV: ${{ secrets.APP_ENV }}
+        run: |
+          node -e '
+            const saRaw = process.env.YC_SA_JSON_CREDENTIALS || "";
+            if (!saRaw.trim()) {
+              console.error("Missing required secret: YC_SA_JSON_CREDENTIALS");
+              process.exit(1);
+            }
+            try {
+              const parsed = JSON.parse(saRaw);
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                throw new Error("not an object");
+              }
+            } catch {
+              console.error("Invalid JSON in secret: YC_SA_JSON_CREDENTIALS");
+              process.exit(1);
+            }
+
+            const requiredKeys = [
+              "GEMINI_API_KEY",
+              "YANDEX_DATABASE_URL",
+              "YANDEX_S3_ACCESS_KEY_ID",
+              "YANDEX_S3_SECRET_ACCESS_KEY",
+              "VOYAGE_API_KEY",
+              "E2B_API_KEY",
+              "NIMBLE_API_KEY",
+              "TELNYX_API_KEY",
+            ];
+
+            const appEnvRaw = process.env.APP_ENV || "";
+            if (!appEnvRaw.trim()) {
+              console.error("Missing required secret: APP_ENV");
+              console.error("Missing keys: " + requiredKeys.join(", "));
+              process.exit(1);
+            }
+
+            const present = new Set();
+            for (const line of appEnvRaw.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith("#")) continue;
+              const cleaned = trimmed.startsWith("export ") ? trimmed.slice(7).trim() : trimmed;
+              const eqIdx = cleaned.indexOf("=");
+              if (eqIdx <= 0) continue;
+              const key = cleaned.slice(0, eqIdx).trim();
+              const val = cleaned.slice(eqIdx + 1).trim();
+              if (key && val) present.add(key);
+            }
+
+            const missing = requiredKeys.filter((k) => !present.has(k));
+            if (missing.length > 0) {
+              console.error("Missing or empty keys in APP_ENV: " + missing.join(", "));
+              process.exit(1);
+            }
+            console.log("Pre-deploy validation passed: YC_SA_JSON_CREDENTIALS is valid JSON and all 8 APP_ENV keys are present.");
+          '
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -49,11 +113,11 @@ jobs:
         uses: yc-actions/yc-sls-container-deploy@v5
         with:
           yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
-          folder-id: ${{ secrets.YC_FOLDER_ID }}
+          folder-id: ${{ env.YC_FOLDER_ID }}
           container-name: ${{ env.CONTAINER_NAME }}
           public: true
           revision-image-url: ${{ env.IMAGE_REPO }}:${{ github.sha }}
-          revision-service-account-id: ${{ secrets.YC_SERVICE_ACCOUNT_ID }}
+          revision-service-account-id: ${{ env.YC_SERVICE_ACCOUNT_ID }}
           revision-cores: 2
           revision-memory: 2Gb
           revision-core-fraction: 100
@@ -61,12 +125,5 @@ jobs:
           revision-execution-timeout: 300
           revision-environment: |
             NODE_ENV=production
-            GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
-            YANDEX_DATABASE_URL=${{ secrets.YANDEX_DATABASE_URL }}
-            YANDEX_S3_BUCKET=${{ secrets.YANDEX_S3_BUCKET }}
-            YANDEX_S3_ACCESS_KEY_ID=${{ secrets.YANDEX_S3_ACCESS_KEY_ID }}
-            YANDEX_S3_SECRET_ACCESS_KEY=${{ secrets.YANDEX_S3_SECRET_ACCESS_KEY }}
-            VOYAGE_API_KEY=${{ secrets.VOYAGE_API_KEY }}
-            E2B_API_KEY=${{ secrets.E2B_API_KEY }}
-            NIMBLE_API_KEY=${{ secrets.NIMBLE_API_KEY }}
-            TELNYX_API_KEY=${{ secrets.TELNYX_API_KEY }}
+            YANDEX_S3_BUCKET=${{ env.YANDEX_S3_BUCKET }}
+            ${{ secrets.APP_ENV }}
