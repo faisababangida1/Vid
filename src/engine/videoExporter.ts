@@ -595,6 +595,8 @@ async function exportTrailerVideoViaE2bCloud(
   let downloadUrl: string;
   let durationSec = totalFrames / fps;
 
+  let byteLength = 0;
+
   if (contentType.includes('application/json')) {
     const json = (await resp.json()) as {
       downloadUrl?: string;
@@ -607,17 +609,26 @@ async function exportTrailerVideoViaE2bCloud(
     }
     durationSec = Number(json.durationSec) || durationSec;
     downloadUrl = json.downloadUrl;
-    const dlRes = await fetch(downloadUrl, { signal: abortSignal });
-    if (!dlRes.ok) {
-      throw new Error(`Could not fetch rendered MP4 from storage (HTTP ${dlRes.status}).`);
+    byteLength = Number(json.byteLength) || 0;
+    try {
+      const dlRes = await fetch(downloadUrl, { signal: abortSignal });
+      if (dlRes.ok) {
+        blob = await dlRes.blob();
+        byteLength = blob.size || byteLength;
+      } else {
+        blob = new Blob([], { type: 'video/mp4' });
+      }
+    } catch {
+      // Allow direct S3 presigned URL playback/download even if bucket CORS blocks fetch()
+      blob = new Blob([], { type: 'video/mp4' });
     }
-    blob = await dlRes.blob();
   } else {
     const mp4ArrayBuffer = await resp.arrayBuffer();
     if (!mp4ArrayBuffer || mp4ArrayBuffer.byteLength < 256) {
       throw new Error('E2B Cloud FFmpeg returned an empty MP4 stream.');
     }
     blob = new Blob([mp4ArrayBuffer], { type: 'video/mp4' });
+    byteLength = blob.size;
     downloadUrl = URL.createObjectURL(blob);
   }
 
@@ -636,7 +647,7 @@ async function exportTrailerVideoViaE2bCloud(
     filename,
     containerLabel,
     durationSec,
-    fileSizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
+    fileSizeMb: Number(((byteLength || blob.size) / (1024 * 1024)).toFixed(2)),
     width: cloudDims.width,
     height: cloudDims.height,
     fps,
@@ -795,15 +806,44 @@ async function exportTrailerVideoViaServerFfmpeg(
       throw new Error(errText || 'Server FFmpeg MP4 muxing failed.');
     }
 
-    const mp4ArrayBuffer = await finalRes.arrayBuffer();
-    if (!mp4ArrayBuffer || mp4ArrayBuffer.byteLength < 256) {
-      throw new Error('Server FFmpeg returned an empty MP4 stream.');
-    }
-
     const exportId = project.exportId || createUniqueExportId();
     const filename = buildUniqueExportFilename(exportProject);
-    const blob = new Blob([mp4ArrayBuffer], { type: 'video/mp4' });
-    const downloadUrl = URL.createObjectURL(blob);
+    const finalContentType = (finalRes.headers.get('content-type') || '').toLowerCase();
+    let blob: Blob;
+    let downloadUrl: string;
+    let byteLength = 0;
+
+    if (finalContentType.includes('application/json')) {
+      const json = (await finalRes.json()) as {
+        downloadUrl?: string;
+        byteLength?: number;
+        error?: string;
+      };
+      if (!json.downloadUrl) {
+        throw new Error(json.error || 'Server FFmpeg did not return a download URL.');
+      }
+      downloadUrl = json.downloadUrl;
+      byteLength = Number(json.byteLength) || 0;
+      try {
+        const dlRes = await fetch(downloadUrl, { signal: abortSignal });
+        if (dlRes.ok) {
+          blob = await dlRes.blob();
+          byteLength = blob.size || byteLength;
+        } else {
+          blob = new Blob([], { type: 'video/mp4' });
+        }
+      } catch {
+        blob = new Blob([], { type: 'video/mp4' });
+      }
+    } else {
+      const mp4ArrayBuffer = await finalRes.arrayBuffer();
+      if (!mp4ArrayBuffer || mp4ArrayBuffer.byteLength < 256) {
+        throw new Error('Server FFmpeg returned an empty MP4 stream.');
+      }
+      blob = new Blob([mp4ArrayBuffer], { type: 'video/mp4' });
+      byteLength = blob.size;
+      downloadUrl = URL.createObjectURL(blob);
+    }
 
     onProgress({
       phase: 'done',
@@ -820,7 +860,7 @@ async function exportTrailerVideoViaServerFfmpeg(
       filename,
       containerLabel,
       durationSec,
-      fileSizeMb: Number((blob.size / (1024 * 1024)).toFixed(2)),
+      fileSizeMb: Number(((byteLength || blob.size) / (1024 * 1024)).toFixed(2)),
       width: targetSpec.width,
       height: targetSpec.height,
       fps: effectiveFps,

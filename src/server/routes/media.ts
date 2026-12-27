@@ -25,8 +25,41 @@ import {
   saveMediaAsset,
 } from '../mediaStore';
 import { isE2bConfigured, renderVideoInE2bSandbox } from '../adapters/e2bAdapter';
-import { getS3StorageConfig, storeVaultAssetObject } from '../adapters/storageAdapter';
+import {
+  YANDEX_GATEWAY_SAFE_BYTES,
+  getS3StorageConfig,
+  uploadMediaToYandexS3,
+} from '../adapters/storageAdapter';
 import { createIpRateLimiter } from '../security';
+
+const S3_OFFLOAD_THRESHOLD_BYTES = 1_500_000; // 1.5 MB threshold (well below Yandex API Gateway's 2.5 MB cap)
+
+async function saveMediaAssetOrS3(
+  buffer: Buffer,
+  mimeType: string,
+  ext: string,
+  prefix: string
+): Promise<string> {
+  const shouldOffload =
+    getS3StorageConfig().configured &&
+    (ext === 'mp4' ||
+      buffer.byteLength >= S3_OFFLOAD_THRESHOLD_BYTES ||
+      process.env.NODE_ENV === 'production');
+
+  if (shouldOffload) {
+    const uploaded = await uploadMediaToYandexS3({
+      buffer,
+      mimeType,
+      ext,
+      folder: 'media',
+      prefix,
+    });
+    if (uploaded.ok && uploaded.downloadUrl) {
+      return uploaded.downloadUrl;
+    }
+  }
+  return saveMediaAsset(buffer, mimeType, ext);
+}
 
 interface AsyncOmniJobState {
   jobId: string;
@@ -178,7 +211,7 @@ async function runOmniBrollJobWorker(params: {
       mimeType = downloaded.mimeType || 'video/mp4';
     }
 
-    const videoUrl = saveMediaAsset(videoBuf, mimeType, 'mp4');
+    const videoUrl = await saveMediaAssetOrS3(videoBuf, mimeType, 'mp4', 'omni-broll');
     updateJob({
       status: 'completed',
       videoUrl,
@@ -267,24 +300,26 @@ export function createMediaRouter(): Router {
           : [],
       });
 
-      // Optionally persist rendered MP4 to Yandex S3 when configured and caller requests URL
-      if (body.returnUrl && getS3StorageConfig().configured) {
-        const stored = await storeVaultAssetObject({
-          companyId: String(body.companyId || 'default'),
-          subBrandId: String(body.subBrandId || 'default'),
-          productId: String(body.productId || 'default'),
-          prefix: 'media',
+      // Always offload exported MP4s to Yandex S3 when configured so responses stay tiny JSON (< 1 KB)
+      // and never hit Yandex API Gateway's 2.5 MB response payload limit.
+      if (getS3StorageConfig().configured) {
+        const uploaded = await uploadMediaToYandexS3({
           buffer: renderResult.mp4Buffer,
           mimeType: 'video/mp4',
           ext: 'mp4',
+          folder: 'exports',
+          prefix: 'e2b-export',
         });
-        if (stored.provider === 's3_yandex') {
+        if (uploaded.ok && uploaded.downloadUrl) {
           res.json({
             ok: true,
             engine: 'e2b_ffmpeg',
             sandboxId: renderResult.sandboxId,
-            downloadUrl: stored.url,
-            provider: stored.provider,
+            downloadUrl: uploaded.downloadUrl,
+            publicUrl: uploaded.publicUrl,
+            bucket: uploaded.bucket,
+            s3Key: uploaded.key,
+            provider: 's3_yandex',
             width: renderResult.width,
             height: renderResult.height,
             fps: renderResult.fps,
@@ -294,6 +329,28 @@ export function createMediaRouter(): Router {
           });
           return;
         }
+        if (
+          process.env.NODE_ENV === 'production' &&
+          renderResult.mp4Buffer.byteLength > YANDEX_GATEWAY_SAFE_BYTES
+        ) {
+          res.status(502).json({
+            ok: false,
+            error:
+              uploaded.error ||
+              'Rendered MP4 exceeds the 2.5 MB gateway response limit and Yandex S3 upload failed.',
+          });
+          return;
+        }
+      } else if (
+        process.env.NODE_ENV === 'production' &&
+        renderResult.mp4Buffer.byteLength > YANDEX_GATEWAY_SAFE_BYTES
+      ) {
+        res.status(413).json({
+          ok: false,
+          error:
+            'Rendered MP4 exceeds the 2.5 MB gateway response limit; configure YANDEX_S3_* credentials for direct S3 download URLs.',
+        });
+        return;
       }
 
       res.setHeader('Content-Type', 'video/mp4');
@@ -528,7 +585,7 @@ export function createMediaRouter(): Router {
     res.json({ checkedAt: new Date().toISOString(), hasApiKey: true, models });
   });
 
-  router.get('/api/media/:id', (req: Request, res: Response) => {
+  router.get('/api/media/:id', async (req: Request, res: Response) => {
     const id = String(req.params.id || '').trim();
     if (!UUID_V4_RE.test(id)) {
       res.status(400).json({ error: 'Invalid media identifier.' });
@@ -542,6 +599,27 @@ export function createMediaRouter(): Router {
 
     const totalSize = entry.size;
     const rangeHeader = req.headers.range;
+
+    // Protect Yandex API Gateway's 2.5 MB limit by offloading oversized local media to Yandex S3
+    if (!rangeHeader && totalSize > YANDEX_GATEWAY_SAFE_BYTES && getS3StorageConfig().configured) {
+      try {
+        const ext = path.extname(entry.filePath).replace(/^\./, '') || 'bin';
+        const uploaded = await uploadMediaToYandexS3({
+          buffer: fs.readFileSync(entry.filePath),
+          mimeType: entry.mimeType,
+          ext,
+          folder: 'media',
+          prefix: 'media-offload',
+        });
+        if (uploaded.ok && uploaded.downloadUrl) {
+          res.redirect(302, uploaded.downloadUrl);
+          return;
+        }
+      } catch {
+        // Fall through to local stream if S3 upload fails
+      }
+    }
+
     res.setHeader('Content-Type', entry.mimeType);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -623,7 +701,7 @@ export function createMediaRouter(): Router {
           mimeType = downloaded.mimeType || 'audio/wav';
         }
         const ext = mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
-        const audioUrl = saveMediaAsset(buf, mimeType, ext);
+        const audioUrl = await saveMediaAssetOrS3(buf, mimeType, ext, 'lyria-score');
         return { ok: true as const, audioUrl, mimeType, modelUsed: modelId };
       };
 
@@ -832,7 +910,7 @@ export function createMediaRouter(): Router {
         }
 
         const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : 'png';
-        const imageUrl = saveMediaAsset(finalBuf, mimeType, ext);
+        const imageUrl = await saveMediaAssetOrS3(finalBuf, mimeType, ext, 'editorial-photo');
         res.json({ imageUrl, mimeType, modelUsed, isFullBleedPhoto: true });
       } catch (err: unknown) {
         const msg = formatGeminiApiError(err, 'Editorial photography generation failed.');
@@ -990,6 +1068,57 @@ export function createMediaRouter(): Router {
       ]);
 
       const mp4Buffer = fs.readFileSync(outputMp4Path);
+
+      // Upload exported MP4 directly to Yandex S3 and return a tiny JSON presigned download URL
+      // to stay well below Yandex API Gateway's 2.5 MB response payload limit.
+      if (getS3StorageConfig().configured) {
+        const uploaded = await uploadMediaToYandexS3({
+          buffer: mp4Buffer,
+          mimeType: 'video/mp4',
+          ext: 'mp4',
+          folder: 'exports',
+          prefix: 'ffmpeg-export',
+        });
+        if (uploaded.ok && uploaded.downloadUrl) {
+          res.json({
+            ok: true,
+            engine: 'server_ffmpeg',
+            downloadUrl: uploaded.downloadUrl,
+            publicUrl: uploaded.publicUrl,
+            bucket: uploaded.bucket,
+            s3Key: uploaded.key,
+            provider: 's3_yandex',
+            width: evenW,
+            height: evenH,
+            fps: session.fps,
+            byteLength: mp4Buffer.byteLength,
+          });
+          return;
+        }
+        if (
+          process.env.NODE_ENV === 'production' &&
+          mp4Buffer.byteLength > YANDEX_GATEWAY_SAFE_BYTES
+        ) {
+          res.status(502).json({
+            ok: false,
+            error:
+              uploaded.error ||
+              'Exported MP4 exceeds the 2.5 MB gateway response limit and Yandex S3 upload failed.',
+          });
+          return;
+        }
+      } else if (
+        process.env.NODE_ENV === 'production' &&
+        mp4Buffer.byteLength > YANDEX_GATEWAY_SAFE_BYTES
+      ) {
+        res.status(413).json({
+          ok: false,
+          error:
+            'Exported MP4 exceeds the 2.5 MB gateway response limit; configure YANDEX_S3_* credentials for direct S3 download URLs.',
+        });
+        return;
+      }
+
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Content-Length', String(mp4Buffer.byteLength));
       res.send(mp4Buffer);

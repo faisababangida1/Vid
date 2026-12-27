@@ -123,8 +123,11 @@ import {
   vaultSelectionToCompanyWorkspace,
 } from '../server/adapters/vaultStoreAdapter';
 import {
+  DEFAULT_YANDEX_S3_BUCKET,
+  YANDEX_GATEWAY_SAFE_BYTES,
   YANDEX_S3_ENDPOINT,
   YANDEX_S3_REGION,
+  buildS3PresignedGetUrl,
   buildS3SigV4Headers,
   sanitizeS3BucketName,
 } from '../server/adapters/storageAdapter';
@@ -1469,4 +1472,69 @@ test('Director 4-voice selector, natural chat voice switching, and 30s connectio
     'chat'
   );
   assert.equal(CONNECTION_TEST_CACHE_TTL_MS, 30_000);
+});
+
+test('Yandex Cloud Serverless Containers: presigned S3 offload, production server, Node 22 Dockerfile, and deploy-yandex.yml workflow', () => {
+  assert.equal(DEFAULT_YANDEX_S3_BUCKET, 'nguru-pulsecut-2026');
+  assert.ok(YANDEX_GATEWAY_SAFE_BYTES <= 2.5 * 1024 * 1024);
+
+  const presigned = buildS3PresignedGetUrl({
+    bucket: DEFAULT_YANDEX_S3_BUCKET,
+    objectKey: 'exports/2026-12-27/e2b-export-abcdef.mp4',
+    accessKeyId: 'YCAJEDEMOKEY1234567890123',
+    secretAccessKey: 'YCPDEMOSECRET987654321098765432109876543',
+    expiresInSec: 3600,
+    now: new Date('2026-12-27T01:00:00.000Z'),
+  });
+  const parsed = new URL(presigned);
+  assert.equal(parsed.origin, 'https://storage.yandexcloud.net');
+  assert.equal(parsed.pathname, '/nguru-pulsecut-2026/exports/2026-12-27/e2b-export-abcdef.mp4');
+  assert.equal(parsed.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+  assert.equal(parsed.searchParams.get('X-Amz-Expires'), '3600');
+  assert.equal(parsed.searchParams.get('X-Amz-SignedHeaders'), 'host');
+  assert.ok((parsed.searchParams.get('X-Amz-Signature') || '').length === 64);
+  assert.equal(presigned.includes('YCPDEMOSECRET'), false, 'Presigned URL must never leak secret key');
+
+  const dockerfile = fs.readFileSync(path.resolve(process.cwd(), 'Dockerfile'), 'utf8');
+  assert.ok(dockerfile.includes('FROM node:22-slim AS builder'));
+  assert.ok(dockerfile.includes('FROM node:22-slim AS runner'));
+  assert.ok(dockerfile.includes('ffmpeg'));
+  assert.ok(dockerfile.includes('npm run build'));
+  assert.ok(dockerfile.includes('ENV NODE_ENV=production'));
+  assert.ok(dockerfile.includes('ENV PORT=8080'));
+  assert.ok(dockerfile.includes('USER node'));
+
+  const workflow = fs.readFileSync(
+    path.resolve(process.cwd(), '.github/workflows/deploy-yandex.yml'),
+    'utf8'
+  );
+  assert.ok(workflow.includes('cr.yandex'));
+  assert.ok(workflow.includes('yc-actions/yc-sls-container-deploy@v5'));
+  assert.ok(workflow.includes('pulsecut-studio'));
+  assert.ok(workflow.includes('revision-cores: 2'));
+  assert.ok(workflow.includes('revision-memory: 2Gb'));
+  assert.ok(workflow.includes('revision-execution-timeout: 300'));
+  assert.ok(workflow.includes('public: true'));
+  for (const secretName of [
+    'GEMINI_API_KEY',
+    'YANDEX_DATABASE_URL',
+    'YANDEX_S3_BUCKET',
+    'YANDEX_S3_ACCESS_KEY_ID',
+    'YANDEX_S3_SECRET_ACCESS_KEY',
+    'VOYAGE_API_KEY',
+    'E2B_API_KEY',
+    'NIMBLE_API_KEY',
+    'TELNYX_API_KEY',
+  ]) {
+    assert.ok(
+      workflow.includes(`${secretName}=\${{ secrets.${secretName} }}`),
+      `Workflow missing GitHub secret mapping for ${secretName}`
+    );
+  }
+
+  const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+  assert.ok(serverSrc.includes("const isProd = process.env.NODE_ENV === 'production'"));
+  assert.ok(serverSrc.includes('isProd ? 8080 : 3000'));
+  assert.ok(serverSrc.includes("app.listen(port, '0.0.0.0'"));
+  assert.ok(serverSrc.includes("res.sendFile(path.join(distPath, 'index.html'))"));
 });

@@ -161,14 +161,27 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   }
 });
 
+function resolveDistDir(): string {
+  const candidates = [
+    path.resolve(__dirname, 'dist'),
+    path.resolve(__dirname, '..', 'dist'),
+    path.resolve(process.cwd(), 'dist'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return candidates[0];
+}
+
 async function startLocalServer() {
   await ensureServerInitialized();
 
-  // Serve Vite dev middleware (explicit hmr: false prevents broken port-24678 WebSocket console errors in iframe)
-  const distPath = path.resolve(__dirname, 'dist');
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!process.env.VERCEL && !isProd) {
+    // Dev only: dynamically load Vite middleware (explicit hmr: false avoids iframe WS errors)
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -180,15 +193,22 @@ async function startLocalServer() {
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else if (fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+  } else {
+    const distPath = resolveDistDir();
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath, { index: 'index.html', maxAge: '1h' }));
+      app.get('*', (req: Request, res: Response) => {
+        if (req.path.startsWith('/api/')) {
+          res.status(404).json({ ok: false, error: `API route not found: ${req.path}` });
+          return;
+        }
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
   }
 
   if (!process.env.VERCEL) {
-    const port = Number(process.env.PORT) || 3000;
+    const port = Number(process.env.PORT) || (isProd ? 8080 : 3000);
     app.listen(port, '0.0.0.0', () => {
       console.log(`PulseCut Studio Hybrid Cinema server listening on http://0.0.0.0:${port}`);
     });

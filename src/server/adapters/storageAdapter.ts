@@ -31,10 +31,14 @@ export function sanitizeS3BucketName(raw: string): string {
   return cleanEnvSecret(raw).replace(/^\/+|\/+$/g, '');
 }
 
+export const DEFAULT_YANDEX_S3_BUCKET = 'nguru-pulsecut-2026';
+export const YANDEX_GATEWAY_SAFE_BYTES = 2 * 1024 * 1024; // 2.0 MB safety ceiling under Yandex API Gateway's 2.5 MB limit
+
 export function getS3StorageConfig(): S3StorageConfig {
-  const bucket = sanitizeS3BucketName(process.env.YANDEX_S3_BUCKET || '');
   const accessKeyId = cleanEnvSecret(process.env.YANDEX_S3_ACCESS_KEY_ID);
   const secretAccessKey = cleanEnvSecret(process.env.YANDEX_S3_SECRET_ACCESS_KEY);
+  const explicitBucket = sanitizeS3BucketName(process.env.YANDEX_S3_BUCKET || '');
+  const bucket = explicitBucket || (accessKeyId && secretAccessKey ? DEFAULT_YANDEX_S3_BUCKET : '');
 
   const configured = Boolean(bucket && accessKeyId && secretAccessKey);
   return {
@@ -138,6 +142,73 @@ export function buildS3SigV4Headers(params: {
   return out;
 }
 
+/**
+ * Generates an AWS Signature V4 presigned GET URL for Yandex Cloud Object Storage
+ * so clients can download exported MP4s and large media directly from S3 (private or public)
+ * without crossing Yandex API Gateway's 2.5 MB response limit.
+ */
+export function buildS3PresignedGetUrl(params: {
+  endpoint?: string;
+  region?: string;
+  bucket: string;
+  objectKey: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  expiresInSec?: number;
+  now?: Date;
+}): string {
+  const endpoint = (params.endpoint || YANDEX_S3_ENDPOINT).replace(/\/+$/, '');
+  const region = params.region || YANDEX_S3_REGION;
+  const now = params.now || new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const expires = Math.max(60, Math.min(86_400, Math.round(params.expiresInSec || 3600)));
+
+  const cleanKey = params.objectKey.replace(/^\/+/, '');
+  const encodedKey = cleanKey.split('/').map(encodeRfc3986).join('/');
+  const encodedBucket = encodeRfc3986(params.bucket);
+  const url = new URL(`${endpoint}/${encodedBucket}/${encodedKey}`);
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+
+  const queryParams: Array<[string, string]> = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${params.accessKeyId}/${credentialScope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expires)],
+    ['X-Amz-SignedHeaders', 'host'],
+  ];
+  queryParams.sort(([a], [b]) => a.localeCompare(b));
+
+  const canonicalQuery = queryParams
+    .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+    .join('&');
+  const canonicalUri = `/${encodedBucket}/${encodedKey}`;
+  const canonicalHeaders = `host:${url.host}\n`;
+  const canonicalRequest = [
+    'GET',
+    canonicalUri,
+    canonicalQuery,
+    canonicalHeaders,
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n');
+
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(canonicalRequest),
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${params.secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, 's3');
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+  return `${url.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+}
+
 function parseXmlTag(xml: string, tag: string): string {
   const m = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i').exec(xml);
   return m ? m[1].trim() : '';
@@ -211,9 +282,112 @@ export async function pingYandexS3(): Promise<{
 
 export interface StoredObjectResult {
   url: string;
+  publicUrl?: string;
   key: string;
   provider: 's3_yandex' | 'local_disk';
   byteLength: number;
+}
+
+export interface UploadedS3MediaResult {
+  ok: boolean;
+  provider: 's3_yandex';
+  bucket?: string;
+  key?: string;
+  downloadUrl?: string;
+  publicUrl?: string;
+  expiresInSec?: number;
+  byteLength?: number;
+  error?: string;
+}
+
+/**
+ * Uploads exported MP4s and large generated media directly to Yandex S3 (`nguru-pulsecut-2026`)
+ * and returns a short-lived SigV4 presigned GET URL so Express only returns tiny JSON payloads
+ * well under Yandex API Gateway's 2.5 MB limit.
+ */
+export async function uploadMediaToYandexS3(params: {
+  buffer: Buffer;
+  mimeType: string;
+  ext: string;
+  folder?: 'exports' | 'media';
+  prefix?: string;
+  expiresInSec?: number;
+}): Promise<UploadedS3MediaResult> {
+  const cfg = getS3StorageConfig();
+  if (!cfg.configured) {
+    return { ok: false, provider: 's3_yandex', error: 'Yandex S3 is not configured.' };
+  }
+
+  const safeFolder = params.folder === 'exports' ? 'exports' : 'media';
+  const safeExt = params.ext.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mp4';
+  const safePrefix = (params.prefix || 'pulsecut')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 24) || 'pulsecut';
+  const datePrefix = new Date().toISOString().slice(0, 10);
+  const hash = crypto.createHash('sha256').update(params.buffer).digest('hex').slice(0, 16);
+  const nonce = crypto.randomBytes(3).toString('hex');
+  const objectKey = `${safeFolder}/${datePrefix}/${safePrefix}-${hash}-${nonce}.${safeExt}`;
+
+  try {
+    const encodedKey = objectKey.split('/').map(encodeRfc3986).join('/');
+    const url = new URL(`${cfg.endpoint}/${encodeRfc3986(cfg.bucket)}/${encodedKey}`);
+    const headers = buildS3SigV4Headers({
+      method: 'PUT',
+      url,
+      region: cfg.region,
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+      contentType: params.mimeType,
+      payload: params.buffer,
+    });
+
+    const resp = await fetch(url.toString(), {
+      method: 'PUT',
+      headers,
+      body: new Uint8Array(params.buffer),
+      signal: AbortSignal.timeout(45_000),
+    });
+
+    if (!resp.ok) {
+      const xml = (await resp.text().catch(() => '')).trim();
+      const code = parseXmlTag(xml, 'Code') || `HTTP ${resp.status}`;
+      const msg = parseXmlTag(xml, 'Message') || 'S3 upload failed';
+      return {
+        ok: false,
+        provider: 's3_yandex',
+        error: `Yandex S3 PUT ${code}: ${msg.slice(0, 140)}`,
+      };
+    }
+
+    const expiresInSec = params.expiresInSec || 3600;
+    const downloadUrl = buildS3PresignedGetUrl({
+      endpoint: cfg.endpoint,
+      region: cfg.region,
+      bucket: cfg.bucket,
+      objectKey,
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
+      expiresInSec,
+    });
+
+    return {
+      ok: true,
+      provider: 's3_yandex',
+      bucket: cfg.bucket,
+      key: objectKey,
+      downloadUrl,
+      publicUrl: `${cfg.publicBaseUrl}/${objectKey}`,
+      expiresInSec,
+      byteLength: params.buffer.byteLength,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      provider: 's3_yandex',
+      error: err instanceof Error ? err.message : 'Yandex S3 upload error.',
+    };
+  }
 }
 
 /**
@@ -256,11 +430,21 @@ export async function storeVaultAssetObject(params: {
         method: 'PUT',
         headers,
         body: new Uint8Array(params.buffer),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(25_000),
       });
       if (resp.ok) {
+        const presignedUrl = buildS3PresignedGetUrl({
+          endpoint: cfg.endpoint,
+          region: cfg.region,
+          bucket: cfg.bucket,
+          objectKey,
+          accessKeyId: cfg.accessKeyId,
+          secretAccessKey: cfg.secretAccessKey,
+          expiresInSec: 3600,
+        });
         return {
-          url: `${cfg.publicBaseUrl}/${objectKey}`,
+          url: presignedUrl,
+          publicUrl: `${cfg.publicBaseUrl}/${objectKey}`,
           key: objectKey,
           provider: 's3_yandex',
           byteLength: params.buffer.byteLength,

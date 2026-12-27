@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs",
     "vercel-build": "vite build && npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.mjs",
     "start": "node server.ts",
     "preview": "vite preview",
     "test": "tsx --test src/engine/engine.test.ts",
-    "clean": "rm -rf dist server.js api/index.mjs",
+    "clean": "rm -rf dist dist-server server.js api/index.mjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
