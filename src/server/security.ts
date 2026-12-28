@@ -263,11 +263,18 @@ export function createCorsMiddleware() {
     const forwardedHost = Array.isArray(forwardedHostRaw)
       ? forwardedHostRaw[0]
       : (forwardedHostRaw || '').split(',')[0].trim();
+    const originalHostRaw = req.headers['x-original-host'];
+    const originalHost = Array.isArray(originalHostRaw)
+      ? originalHostRaw[0]
+      : (originalHostRaw || '').split(',')[0].trim();
+    const isBrowserSameOrigin = req.headers['sec-fetch-site'] === 'same-origin';
 
     const isSameHost =
       (Boolean(hostHeader) && (origin === `http://${hostHeader}` || origin === `https://${hostHeader}`)) ||
       (Boolean(forwardedHost) &&
-        (origin === `http://${forwardedHost}` || origin === `https://${forwardedHost}`));
+        (origin === `http://${forwardedHost}` || origin === `https://${forwardedHost}`)) ||
+      (Boolean(originalHost) &&
+        (origin === `http://${originalHost}` || origin === `https://${originalHost}`));
     const isLocalDevOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
     const isCloudPreviewOrigin = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin);
 
@@ -275,6 +282,7 @@ export function createCorsMiddleware() {
       configuredAllowlist.size > 0
         ? configuredAllowlist.has(origin) || isSameHost
         : isSameHost ||
+          isBrowserSameOrigin ||
           isLocalDevOrigin ||
           isCloudPreviewOrigin ||
           (Boolean(appUrlOrigin) && origin === appUrlOrigin);

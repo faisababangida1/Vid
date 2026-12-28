@@ -23,7 +23,7 @@ import { VoiceDirectorHome } from './components/VoiceDirectorHome';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
 import { WorkspaceManagerModal } from './components/WorkspaceManagerModal';
 import type { InferredDirectorPlan } from './engine/intentRouter';
-import { triggerBlobDownload } from './engine/videoExporter';
+import { triggerBlobDownload } from './engine/exportPresets';
 import { useBrandVault } from './hooks/useBrandVault';
 import { useStudioState } from './hooks/useStudioState';
 import type { ColabGpuRuntime } from './server/adapters/colabMcpAdapter';

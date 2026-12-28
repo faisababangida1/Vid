@@ -24,10 +24,8 @@ import {
   getTotalFrames,
   resolveSceneAtFrame,
 } from '../engine/timeline';
-import {
-  resolveLivePreviewDimensions,
-  ThreeMotionStageEngine,
-} from '../engine/threeMotionStage';
+import { resolveLivePreviewDimensions } from '../engine/exportPresets';
+import type { ThreeMotionStageEngine } from '../engine/threeMotionStage';
 import type { LiveStudioAudioController } from '../engine/audioEngine';
 import { ConversationalDirectorBar } from './ConversationalDirectorBar';
 
@@ -140,40 +138,49 @@ export const MotionStage: React.FC<MotionStageProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     let active = true;
+    let mountedEngine: ThreeMotionStageEngine | null = null;
 
-    const engine = new ThreeMotionStageEngine(canvas, {
-      // Mobile Safe Mode: always use single-pass WebGL2 capped at 540px short edge (DPR = 1), zero RoomEnvironment/MSAA/MRT bloom!
-      preferWebGL2: mobileSafeMode || preferWebGlFallbackRef.current,
-      isMobileMemoryGuard: mobileSafeMode,
-      maxShortEdgePx: 540,
-      onUnexpectedDeviceLost: () => {
-        if (!active || preferWebGlFallbackRef.current) return;
-        preferWebGlFallbackRef.current = true;
-        setRecoveryEpoch((epoch) => epoch + 1);
-      },
-    });
-    stageEngineRef.current = engine;
-
-    const previewDims = resolveLivePreviewDimensions(projectRef.current.format.aspectRatio, 540);
-    void engine
-      .ensureInitialized(previewDims.width, previewDims.height)
-      .then(() => {
+    void import('../engine/threeMotionStage')
+      .then(({ ThreeMotionStageEngine, resolveLivePreviewDimensions }) => {
         if (!active) return;
-        return engine.renderFrameAt(
-          currentFrameRef.current,
-          projectRef.current,
-          imageCache,
-          videoCache
+        const engine = new ThreeMotionStageEngine(canvas, {
+          // Mobile Safe Mode: always use single-pass WebGL2 capped at 540px short edge (DPR = 1), zero RoomEnvironment/MSAA/MRT bloom!
+          preferWebGL2: mobileSafeMode || preferWebGlFallbackRef.current,
+          isMobileMemoryGuard: mobileSafeMode,
+          maxShortEdgePx: 540,
+          onUnexpectedDeviceLost: () => {
+            if (!active || preferWebGlFallbackRef.current) return;
+            preferWebGlFallbackRef.current = true;
+            setRecoveryEpoch((epoch) => epoch + 1);
+          },
+        });
+        mountedEngine = engine;
+        stageEngineRef.current = engine;
+
+        const previewDims = resolveLivePreviewDimensions(
+          projectRef.current.format.aspectRatio,
+          540
         );
+        return engine.ensureInitialized(previewDims.width, previewDims.height).then(() => {
+          if (!active) return;
+          return engine.renderFrameAt(
+            currentFrameRef.current,
+            projectRef.current,
+            imageCache,
+            videoCache
+          );
+        });
       })
       .catch(() => {});
 
     return () => {
       active = false;
-      if (stageEngineRef.current === engine) {
-        stageEngineRef.current = null;
+      if (mountedEngine) {
+        if (stageEngineRef.current === mountedEngine) {
+          stageEngineRef.current = null;
+        }
+        mountedEngine.dispose(true);
       }
-      engine.dispose(true);
     };
   }, [imageCache, videoCache, recoveryEpoch, isExportSuspended, mobileSafeMode, stageEngineRef]);
 

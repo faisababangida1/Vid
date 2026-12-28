@@ -29,6 +29,85 @@
   </head>
   <body class="bg-[#111618] text-[#BFC9C1] antialiased selection:bg-[#F4835B]/30 selection:text-[#FFF1DC]">
     <div id="root"></div>
+    <script>
+      (function () {
+        window.__PULSECUT_MOUNTED__ = false;
+        var bannerId = 'pulsecut-boot-error';
+        function showBootError(title, detail) {
+          if (window.__PULSECUT_MOUNTED__) return;
+          var existing = document.getElementById(bannerId);
+          if (existing) {
+            var detailEl = existing.querySelector('[data-boot-detail]');
+            if (detailEl && detail) detailEl.textContent = String(detail);
+            return;
+          }
+          var wrap = document.createElement('div');
+          wrap.id = bannerId;
+          wrap.setAttribute('role', 'alert');
+          wrap.style.cssText =
+            'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:#111618;color:#FFF1DC;font-family:system-ui,-apple-system,sans-serif;';
+          var card = document.createElement('div');
+          card.style.cssText =
+            'max-width:440px;width:100%;background:#182023;border:1px solid rgba(244,131,91,0.45);border-radius:14px;padding:20px;';
+          var h = document.createElement('h1');
+          h.style.cssText = 'margin:0 0 8px;font-size:15px;font-weight:700;color:#FFF1DC;';
+          h.textContent = title || 'PulseCut Studio failed to load';
+          var p = document.createElement('p');
+          p.setAttribute('data-boot-detail', '1');
+          p.style.cssText =
+            'margin:0 0 16px;font-size:12px;line-height:1.5;color:#BFC9C1;word-break:break-word;';
+          p.textContent = detail || 'An unexpected startup error occurred.';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Reload Studio';
+          btn.style.cssText =
+            'padding:8px 14px;border:none;border-radius:8px;background:#F4835B;color:#111618;font-size:12px;font-weight:700;cursor:pointer;';
+          btn.addEventListener('click', function () {
+            window.location.reload();
+          });
+          card.appendChild(h);
+          card.appendChild(p);
+          card.appendChild(btn);
+          wrap.appendChild(card);
+          document.body.appendChild(wrap);
+        }
+        var watchdog = window.setTimeout(function () {
+          if (!window.__PULSECUT_MOUNTED__) {
+            showBootError(
+              'PulseCut Studio is taking too long to start',
+              'App scripts did not finish initializing. Check your connection or reload.'
+            );
+          }
+        }, 12000);
+        window.__PULSECUT_MARK_MOUNTED__ = function () {
+          window.__PULSECUT_MOUNTED__ = true;
+          window.clearTimeout(watchdog);
+          var el = document.getElementById(bannerId);
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        };
+        window.addEventListener(
+          'error',
+          function (ev) {
+            var t = ev && ev.target;
+            if (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) {
+              var url = t.src || t.href || 'application asset';
+              showBootError('Failed to load studio script', 'Could not load ' + url);
+              return;
+            }
+            if (ev && ev.message) {
+              showBootError('Studio startup error', ev.message);
+            }
+          },
+          true
+        );
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason;
+          var msg =
+            reason && reason.message ? reason.message : String(reason || 'Unhandled startup error');
+          showBootError('Studio startup error', msg);
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

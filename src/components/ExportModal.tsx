@@ -20,7 +20,7 @@ import {
   type ExportQualityPreset,
   type ExportRenderEngine,
   type ExportedVideoResult,
-} from '../engine/videoExporter';
+} from '../engine/exportPresets';
 import type { TrailerProject } from '../types/trailer';
 import { getTotalDurationSec } from '../engine/timeline';
 

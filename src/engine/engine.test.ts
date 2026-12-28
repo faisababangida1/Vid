@@ -1544,5 +1544,7 @@ test('Yandex Cloud Serverless Containers: presigned S3 offload, production serve
   assert.ok(serverSrc.includes("const isProd = process.env.NODE_ENV === 'production'"));
   assert.ok(serverSrc.includes('isProd ? 8080 : 3000'));
   assert.ok(serverSrc.includes("app.listen(port, '0.0.0.0'"));
-  assert.ok(serverSrc.includes("res.sendFile(path.join(distPath, 'index.html'))"));
+  assert.ok(serverSrc.includes("res.setHeader('Content-Length', String(buf.byteLength))"));
+  assert.ok(serverSrc.includes("res.removeHeader('Transfer-Encoding')"));
+  assert.ok(serverSrc.includes('Asset not found:'));
 });

@@ -161,6 +161,77 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   }
 });
 
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.cjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+};
+
+function sendStaticBuffer(
+  req: Request,
+  res: Response,
+  filePath: string,
+  cacheControl: string
+): void {
+  let buf: Buffer;
+  try {
+    buf = fs.readFileSync(filePath);
+  } catch {
+    sendPlainNotFound(req, res, 'Static asset could not be read');
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
+  res.status(200);
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', String(buf.byteLength));
+  res.setHeader('Cache-Control', cacheControl);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.removeHeader('Transfer-Encoding');
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(buf);
+}
+
+function sendPlainNotFound(req: Request, res: Response, message: string): void {
+  const buf = Buffer.from(message, 'utf8');
+  res.status(404);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Length', String(buf.byteLength));
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.removeHeader('Transfer-Encoding');
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(buf);
+}
+
 function resolveDistDir(): string {
   const candidates = [
     path.resolve(__dirname, 'dist'),
@@ -195,14 +266,77 @@ async function startLocalServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = resolveDistDir();
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const assetsDir = path.join(distPath, 'assets');
+    const assetCount = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir).length : 0;
+    console.log(`[PulseCut] Production static dir: ${distPath} (${assetCount} assets)`);
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath, { index: 'index.html', maxAge: '1h' }));
-      app.get('*', (req: Request, res: Response) => {
-        if (req.path.startsWith('/api/')) {
-          res.status(404).json({ ok: false, error: `API route not found: ${req.path}` });
+      app.use((req: Request, res: Response, next: NextFunction) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          next();
           return;
         }
-        res.sendFile(path.join(distPath, 'index.html'));
+        if (req.path.startsWith('/api/')) {
+          const payload = Buffer.from(
+            JSON.stringify({ ok: false, error: `API route not found: ${req.path}` }),
+            'utf8'
+          );
+          res.status(404);
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Length', String(payload.byteLength));
+          res.removeHeader('Transfer-Encoding');
+          res.end(req.method === 'HEAD' ? undefined : payload);
+          return;
+        }
+
+        let decodedPath = req.path;
+        try {
+          decodedPath = decodeURIComponent(req.path);
+        } catch {
+          sendPlainNotFound(req, res, 'Invalid asset path');
+          return;
+        }
+
+        const relativePath = decodedPath.replace(/^\/+/, '');
+        const resolvedFile = path.resolve(distPath, relativePath);
+        const isInsideDist =
+          resolvedFile === distPath || resolvedFile.startsWith(distPath + path.sep);
+
+        if (isInsideDist && relativePath.length > 0 && fs.existsSync(resolvedFile)) {
+          try {
+            const stat = fs.statSync(resolvedFile);
+            if (stat.isFile()) {
+              const isHashedAsset = decodedPath.startsWith('/assets/');
+              const isHtml = path.extname(resolvedFile).toLowerCase() === '.html';
+              const cacheControl = isHashedAsset
+                ? 'public, max-age=31536000, immutable'
+                : isHtml
+                  ? 'no-cache, no-store, must-revalidate'
+                  : 'public, max-age=3600';
+              sendStaticBuffer(req, res, resolvedFile, cacheControl);
+              return;
+            }
+          } catch {
+            // Fall through to missing-asset check below
+          }
+        }
+
+        // Never return index.html for missing static assets or file-extension requests
+        const looksLikeAsset =
+          decodedPath.startsWith('/assets/') ||
+          decodedPath.startsWith('/src/assets/') ||
+          path.extname(decodedPath).length > 0;
+        if (looksLikeAsset) {
+          sendPlainNotFound(req, res, `Asset not found: ${decodedPath}`);
+          return;
+        }
+
+        if (fs.existsSync(indexHtmlPath)) {
+          sendStaticBuffer(req, res, indexHtmlPath, 'no-cache, no-store, must-revalidate');
+          return;
+        }
+
+        sendPlainNotFound(req, res, 'Application bundle not found');
       });
     }
   }

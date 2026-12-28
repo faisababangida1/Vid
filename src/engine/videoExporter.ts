@@ -12,10 +12,7 @@ import {
   getFirstEncodableVideoCodec,
   type VideoCodec,
 } from 'mediabunny';
-import { registerAacEncoder } from '@mediabunny/aac-encoder';
 import {
-  ASPECT_RATIO_DIMENSIONS,
-  type AspectRatioPreset,
   type TrailerProject,
 } from '../types/trailer';
 import {
@@ -26,109 +23,31 @@ import { detectSoftwareWebGL, ThreeMotionStageEngine } from './threeMotionStage'
 import { getTotalFrames, resolveSceneAtFrame } from './timeline';
 import { buildStorySlug } from './brandUtils';
 import { safeFetchJson } from '../utils/safeFetchJson';
+import {
+  EXPORT_QUALITY_PRESETS,
+  detectRecommendedExportPreset,
+  isMobileOrLowMemoryDevice,
+  resolveExportDimensions,
+  triggerBlobDownload,
+  type ExportPresetSpec,
+  type ExportProgressUpdate,
+  type ExportQualityPreset,
+  type ExportRenderEngine,
+  type ExportedVideoResult,
+} from './exportPresets';
 
-export type ExportQualityPreset =
-  | 'fast_540p'
-  | 'hd_720p'
-  | 'full_1080p'
-  | 'master_60fps';
-
-export type ExportRenderEngine = 'browser_webcodecs' | 'server_ffmpeg';
-
-export interface ExportPresetSpec {
-  id: ExportQualityPreset;
-  label: string;
-  shortDesc: string;
-  shortEdgePx: number;
-  fps: 24 | 30 | 60;
-  desktopOnly?: boolean;
-}
-
-export const EXPORT_QUALITY_PRESETS: Record<ExportQualityPreset, ExportPresetSpec> = {
-  fast_540p: {
-    id: 'fast_540p',
-    label: 'Fast 540p',
-    shortDesc: 'Mobile-safe · 24fps',
-    shortEdgePx: 540,
-    fps: 24,
-  },
-  hd_720p: {
-    id: 'hd_720p',
-    label: 'Social HD 720p',
-    shortDesc: 'Cloud default · 30fps',
-    shortEdgePx: 720,
-    fps: 30,
-  },
-  full_1080p: {
-    id: 'full_1080p',
-    label: 'Full HD 1080p',
-    shortDesc: 'Crisp · 30fps',
-    shortEdgePx: 1080,
-    fps: 30,
-  },
-  master_60fps: {
-    id: 'master_60fps',
-    label: 'Master 1080p',
-    shortDesc: 'Desktop · 60fps',
-    shortEdgePx: 1080,
-    fps: 60,
-    desktopOnly: true,
-  },
+export {
+  EXPORT_QUALITY_PRESETS,
+  detectRecommendedExportPreset,
+  isMobileOrLowMemoryDevice,
+  resolveExportDimensions,
+  triggerBlobDownload,
+  type ExportPresetSpec,
+  type ExportProgressUpdate,
+  type ExportQualityPreset,
+  type ExportRenderEngine,
+  type ExportedVideoResult,
 };
-
-export function isMobileOrLowMemoryDevice(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
-    return true;
-  }
-  const devMem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-  if (typeof devMem === 'number' && devMem <= 4) {
-    return true;
-  }
-  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 768) {
-    return true;
-  }
-  return false;
-}
-
-export function resolveExportDimensions(
-  aspectRatio: AspectRatioPreset,
-  preset: ExportQualityPreset
-): { width: number; height: number; fps: 24 | 30 | 60 } {
-  // Mobile Memory Guard: default & cap 1080p to 30fps on mobile/low-memory devices
-  const guardedPreset: ExportQualityPreset =
-    preset === 'master_60fps' && isMobileOrLowMemoryDevice() ? 'full_1080p' : preset;
-  const spec = EXPORT_QUALITY_PRESETS[guardedPreset] || EXPORT_QUALITY_PRESETS.full_1080p;
-  const full = ASPECT_RATIO_DIMENSIONS[aspectRatio];
-  const fullShortEdge = Math.min(full.width, full.height);
-  const scale = spec.shortEdgePx / fullShortEdge;
-  // H.264 / YUV420 requires even pixel dimensions
-  const width = Math.max(2, Math.round((full.width * scale) / 2) * 2);
-  const height = Math.max(2, Math.round((full.height * scale) / 2) * 2);
-  return { width, height, fps: spec.fps };
-}
-
-export interface ExportProgressUpdate {
-  phase: 'mixing_audio' | 'encoding_frames' | 'finalizing' | 'done';
-  currentFrame: number;
-  totalFrames: number;
-  percent: number;
-  containerLabel: string;
-}
-
-export interface ExportedVideoResult {
-  exportId: string;
-  blob: Blob;
-  downloadUrl: string;
-  filename: string;
-  containerLabel: string;
-  durationSec: number;
-  fileSizeMb: number;
-  width: number;
-  height: number;
-  fps: 24 | 30 | 60;
-}
 
 function createUniqueExportId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -156,41 +75,6 @@ function buildUniqueExportFilename(project: TrailerProject): string {
 }
 
 let wasmAacRegistered = false;
-
-/**
- * Recommends the fastest crash-free default preset for the current GPU/CPU environment:
- * - Mobile / Low-Memory devices -> crisp Social HD 720p @ 30fps (`hd_720p`), with 1080p 30fps optional
- * - Headless CPU/Software WebGL -> fast 540p @ 30fps (`fast_540p`)
- * - Desktop Hardware GPU WebCodecs -> crisp 1080p @ 30fps (`full_1080p`)
- */
-export async function detectRecommendedExportPreset(): Promise<{
-  preset: ExportQualityPreset;
-  hasHardwareEncoder: boolean;
-}> {
-  const isMobile = isMobileOrLowMemoryDevice();
-  if (detectSoftwareWebGL()) {
-    return { preset: 'fast_540p', hasHardwareEncoder: false };
-  }
-  if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
-    return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: false };
-  }
-  try {
-    const hw = await VideoEncoder.isConfigSupported({
-      codec: 'avc1.4d0028',
-      width: isMobile ? 540 : 1080,
-      height: isMobile ? 960 : 1920,
-      framerate: isMobile ? 24 : 30,
-      bitrate: isMobile ? 2_200_000 : 5_500_000,
-      hardwareAcceleration: 'prefer-hardware',
-    });
-    if (hw?.supported) {
-      return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: true };
-    }
-  } catch {
-    // Hardware probe unsupported
-  }
-  return { preset: isMobile ? 'fast_540p' : 'full_1080p', hasHardwareEncoder: false };
-}
 
 function computeTargetBitrate(width: number, height: number, fps: number): number {
   const area = width * height;
@@ -982,6 +866,7 @@ export async function exportTrailerVideo(
     const hasNativeAac = await canEncodeAudio('aac');
     if (!hasNativeAac) {
       if (!wasmAacRegistered) {
+        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
         registerAacEncoder();
         wasmAacRegistered = true;
       }
@@ -990,6 +875,7 @@ export async function exportTrailerVideo(
   } catch {
     if (!wasmAacRegistered) {
       try {
+        const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
         registerAacEncoder();
         wasmAacRegistered = true;
         usingWasmAac = true;
@@ -1326,20 +1212,5 @@ export async function exportTrailerVideo(
       compositeCanvas.width = 0;
       compositeCanvas.height = 0;
     }
-  }
-}
-
-export function triggerBlobDownload(blob: Blob, filename: string, existingUrl?: string): void {
-  const url = existingUrl || URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.rel = 'noopener';
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  if (!existingUrl) {
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 }

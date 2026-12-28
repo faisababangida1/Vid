@@ -48,14 +48,13 @@ import type { ThreeMotionStageEngine } from '../engine/threeMotionStage';
 import { clearAudioMediaCache, LiveStudioAudioController } from '../engine/audioEngine';
 import {
   detectRecommendedExportPreset,
-  exportTrailerVideo,
   isMobileOrLowMemoryDevice,
   triggerBlobDownload,
   type ExportProgressUpdate,
   type ExportQualityPreset,
   type ExportRenderEngine,
   type ExportedVideoResult,
-} from '../engine/videoExporter';
+} from '../engine/exportPresets';
 import {
   buildLightweightLocalStorageBrand,
   resizeAndUploadBrandAsset,
@@ -2593,6 +2592,7 @@ export function useStudioState(options: { isPreviewVisible: boolean }) {
 
       // Delegate video clip decoding to SequentialExportVideoLoader inside videoExporter.ts
       // so 60s–120s exports keep AT MOST ONE hardware video decoder open at any moment!
+      const { exportTrailerVideo } = await import('../engine/videoExporter');
       const res = await exportTrailerVideo(
         exportProject,
         exportImages,
